@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Feishu remote relay",
+    "description": "Pushes questions, approvals, turn ends and errors to a Feishu bot chat, and lets you answer, approve or send the next instruction from the phone."
+  }
+}

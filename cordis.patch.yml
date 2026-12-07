@@ -1,0 +1,26 @@
+# 飞书远程值守（dsh-feishu-relay）的默认配置模板。
+#
+# 这是随包分发的模板。改配置时在自己 profile 的 cordis.patch.yml 里用同 id 的行
+# 覆盖 config（config 会整体替换）。
+#
+# 前置条件与完整安装步骤见 docs/installation.md。
+
+- insert:
+    - id: dsh-feishu-relay
+      name: 'dsh-feishu-relay'
+      config:
+        # 账号取自 @deepseek-ai/dsh-feishu：先在那里关联应用并登录，
+        # 本插件随后以当前登录用户为授权者（只接受其私聊消息）。
+        # 可选：lark-cli 绝对路径。留空时自动使用 @deepseek-ai/dsh-feishu 安装的那份。
+        larkCli: ''
+        # 可选：工作目录。留空用 DSH 进程的当前目录；它决定附件路径基准与 lark-cli 的 cwd。
+        # cwd: ''
+        #
+        # 其余 27 项取插件内默认值。常用项：
+        #   bridgeUnwatched: true     未值守会话在无网页客户端时是否也接管（保守用 false）
+        #   attachFiles: true         卡片里引用的工作区文件是否作为附件发到飞书（隐私相关）
+        #   fallbackDelayMs: 0        网页原生卡片弹出后多久再推飞书；0 = 立即双推。
+        #                             人在电脑前建议 15000，避免每单都双推；纯远程保持 0。
+        #   approvalTimeoutAction: reject   审批超时的处理：reject 拒绝 / wait 继续等
+        #   safeCommands: []          免审批的只读命令白名单（正则数组，默认空）
+        # 完整清单与取值约定见 docs/configuration.md。

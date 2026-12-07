@@ -1,0 +1,16 @@
+# Runtime state written by the plugin when `stateDir` (or `cwd`) points here.
+# By default both live under DSH_HOME, not in this checkout.
+state.json
+relay.lock
+*.log
+
+# Dependencies
+node_modules/
+
+# Local configuration and secrets
+.env
+.env.*
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
