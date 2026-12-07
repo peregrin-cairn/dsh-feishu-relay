@@ -53,86 +53,14 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1796612263,
+          "publishTimestamp": 1796613130,
           "engines": {
             "dsh": "^0.2.2-rc.3"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "d2eda4076638dfaae2aac83b1bc16e8fa774da12"
-          }
-        },
-        {
-          "version": "0.2.0",
-          "publishTimestamp": 1796611648,
-          "engines": {
-            "dsh": "^0.2.2-rc.3"
-          },
-          "source": {
-            "type": "git",
-            "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "afa798eeeabcc9df13d7b2c8d1a5be03fd0ddbcf"
-          }
-        },
-        {
-          "version": "0.1.4",
-          "publishTimestamp": 1796609566,
-          "engines": {
-            "dsh": "^0.2.2-rc.3"
-          },
-          "source": {
-            "type": "git",
-            "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "9a9bde29ea1c442c31e76d1ce60d0bd2cbe5ba79"
-          }
-        },
-        {
-          "version": "0.1.3",
-          "publishTimestamp": 1796609279,
-          "engines": {
-            "dsh": "^0.2.2-rc.3"
-          },
-          "source": {
-            "type": "git",
-            "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "d398e8832c320eb4613f82b3c6bb9d7b08cf430b"
-          }
-        },
-        {
-          "version": "0.1.2",
-          "publishTimestamp": 1796609039,
-          "engines": {
-            "dsh": "^0.2.2-rc.3"
-          },
-          "source": {
-            "type": "git",
-            "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "0c764ae24fbc1a93e1bff298f828bf55e1e4664b"
-          }
-        },
-        {
-          "version": "0.1.1",
-          "publishTimestamp": 1796608670,
-          "engines": {
-            "dsh": "^0.2.2-rc.3"
-          },
-          "source": {
-            "type": "git",
-            "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "cc5871a9e1480e4da6751aa5b8fb8d02caaf85be"
-          }
-        },
-        {
-          "version": "0.1.0",
-          "publishTimestamp": 1796607400,
-          "engines": {
-            "dsh": "^0.2.2-rc.3"
-          },
-          "source": {
-            "type": "git",
-            "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "074501a0fa0f8ce964e9022de1504eaf951e1d35"
+            "commit": "2a638bc50f5845546e581f87df39b474a5d99b2d"
           }
         }
       ]
