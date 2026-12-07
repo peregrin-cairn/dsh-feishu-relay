@@ -64,26 +64,31 @@
 左侧栏 **插件（Plugins）** → **添加插件（Add plugin）** → 在包名栏输入：
 
 ```
-github:peregrin-cairn/dsh-feishu-relay
+dsh-feishu-relay
 ```
 
-→ **安装**。包名栏接受包名、Git 地址、tarball 与本地绝对路径，"添加插件"右侧箭头里还有「安装第三方插件」等入口，效果相同。
+→ **安装**。包名走 npm registry，装完插件页就能看到更新（见第 2 节）；这个输入框也能填 Git 地址、tarball 与本地绝对路径。
 
 安装结果里的 `application` 就是权威答复：`applied` 表示插件已在运行的 profile 里挂载完成，Host 那一半（事件通道、发消息、`/relay on`）立即工作。只有环境没有 HMR 时它才是 `restart-required`，那时按提示重启一次 DSH。
 
 装完**刷新网页**：圆环与状态条属于 Client 那一半，网页在加载时建立模块表，刷新后才会出现。
 
-### 2. 加上插件索引（要用一键升级时）
+### 2. 更新从哪来
 
-`github:…` 这种分支 spec 装的副本，升级要卸载重装。想让插件页出现 **Update** 按钮，改成从索引安装：DSH 只对「索引里列出了更高版本、且副本钉在某个 commit」的插件提供 Update。
+插件页的 **Update** 按钮认两种来源：registry 副本直接问 npm registry，Git 副本问插件索引。用包名 `dsh-feishu-relay` 装的副本走前者——点插件页的 Refresh 就会查询 npm 并显示 Update。
 
-在插件页加上这个索引：
+六种装法的对照：
 
-```
-https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
-```
+| 方式 | 在添加插件里输入 | 升级 |
+|---|---|---|
+| **npm 包名（推荐）** | `dsh-feishu-relay` | 插件页出现 **Update**，新版本来自 npm |
+| npm 钉版本 | `dsh-feishu-relay@0.1.3` | 插件页出现 **Update**，新版本来自 npm |
+| 索引安装 | 先在索引/发现页找到「飞书值守」 | 插件页出现 **Update**，需索引可用 |
+| 分支直装 | `github:peregrin-cairn/dsh-feishu-relay` | 卸载后重装 |
+| 钉 commit 手装 | `github:peregrin-cairn/dsh-feishu-relay#<40 位 commit>` | 有索引时可 Update |
+| 本地目录 | 选择该目录 | 链接，改完重载即生效 |
 
-装过「自定义插件索引」bundle 时，插件页会多出 **发现（Discover）** 标签页，在那里添加并安装；也可以直接写进 profile 的 `cordis.patch.yml`（已有 `indexes` 就在末尾追加）：
+要用索引这条路时，在插件页或 profile 的 `cordis.patch.yml` 里加上：
 
 ```yaml
 - id: plugin-market
@@ -92,23 +97,7 @@ https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.jso
       - https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
 ```
 
-从索引安装的副本形如：
-
-```
-git+https://github.com/peregrin-cairn/dsh-feishu-relay.git#<40 位 commit>
-```
-
-**只有这种钉 commit 的副本才会出现 Update 按钮。**
-
-四种装法的对照：
-
-| 方式 | 在添加插件里输入 | 升级 |
-|---|---|---|
-| 分支直装（最省事） | `github:peregrin-cairn/dsh-feishu-relay` | 卸载后重装 |
-| 索引安装（可 Update） | 先在索引/发现页找到「飞书值守」 | 插件页出现 **Update** |
-| 钉 commit 手装 | `github:peregrin-cairn/dsh-feishu-relay#<40 位 commit>` | 有索引时可 Update |
-| 本地目录 | 选择该目录 | 链接，改完重载即生效 |
-| agent 代装 | `plugin_manager` 的 `install_bundle` | 同上 |
+从索引安装的副本形如 `git+https://github.com/peregrin-cairn/dsh-feishu-relay.git#<40 位 commit>`，只有这种钉 commit 的副本才会由索引提供 Update。
 
 ### 3. 升级
 
