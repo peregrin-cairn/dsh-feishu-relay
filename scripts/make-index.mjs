@@ -192,7 +192,7 @@ export function readManifestAtCommit(commit, { cwd } = {}) {
  * @returns a sentence naming the difference, or undefined when they agree.
  */
 export function pinnedManifestMismatch({ version, engines, manifest }) {
-  if (manifest === undefined) return '无法读取该提交里的 package.json：确认 commit 存在且已推送'
+  if (manifest === undefined) return '该提交里的 package.json 读取失败：确认 commit 存在且已提交'
   const problems = []
   if (manifest.version !== version) {
     problems.push(`提交里的 version 是 ${manifest.version}，索引要写的是 ${version}`)

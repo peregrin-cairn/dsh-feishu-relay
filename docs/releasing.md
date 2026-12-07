@@ -54,7 +54,7 @@ git show "$(node -p 'require(\"./index.json\").plugins[0].versions[0].source.com
 | 现象 | 对应的动作 |
 |---|---|
 | `索引未写入：提交里的 version 是…` | 把版本号改动提交后，钉新的 HEAD 重新生成 |
-| `索引未写入：无法读取该提交里的…` | commit 写错或还没提交时出现；核对 `git rev-parse HEAD` |
+| `索引未写入：该提交里的 package.json 读取失败…` | commit 写错或还没提交时出现；核对 `git rev-parse HEAD` |
 | `make-index.mjs` 报错 | 检查 tag 名是不是合法 SemVer、commit 是不是完整 40 位 |
 | 测试里版本一致性失败 | `package.json` 与 `index.json` 的版本没对齐，重新生成索引 |
 | DSH 里装到的还是旧版本 | 索引指向旧提交，或 CDN 缓存未过；先核对 `index.json` 再等缓存 |
