@@ -43,11 +43,21 @@ test('the browser half is described as a page refresh', () => {
   }
 })
 
-test('the index can be added from the browser, without editing a file', () => {
-  // Discover and Settings write `indexes` themselves, so editing YAML is the fallback.
+test('the primary install path is Add plugin with the GitHub spec', () => {
+  // A new profile has no index configured and may have no Discover tab at all, so the
+  // documented first step has to be the control every profile has.
   for (const name of ['README.md', 'docs/installation.md']) {
-    assert.match(read(name), /发现|Discover/, `${name} names the page that adds an index`)
+    const text = read(name)
+    assert.match(text, /添加插件/, `${name} names the Add plugin control`)
+    assert.match(text, /github:peregrin-cairn\/dsh-feishu-relay/, `${name} gives the spec to type`)
   }
+})
+
+test('the index is described as the route that enables Update', () => {
+  // It is optional, so it has to be sold by what it adds rather than as a prerequisite.
+  const text = read('docs/installation.md')
+  assert.match(text, /Update/)
+  assert.match(text, /index\.json/)
 })
 
 test('a restart is mentioned only where DSH itself reports it is required', () => {

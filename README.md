@@ -6,23 +6,20 @@
 
 本仓库就是一个 DSH bundle，按下面三步装：
 
-1. 右侧栏「插件」→ **发现（Discover）** → 添加这个插件索引：
+1. 左侧栏 **插件（Plugins）** → **添加插件（Add plugin）**，在包名栏输入：
 
    ```
-   https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
+   github:peregrin-cairn/dsh-feishu-relay
    ```
 
-2. 同一页里找到「飞书值守」→ **安装**。安装完成后 Host 那一半立即开始工作（事件通道、发消息、`/relay on`），结果里的 `application` 是 `applied`。
+2. 点 **安装**。装完 Host 那一半立即开始工作（事件通道、发消息、`/relay on`），结果里的 `application` 是 `applied`。
 
 3. 刷新网页。圆环与状态条属于 Client 那一半，网页在加载时建立模块表，刷新后才会出现。
 
-索引也可以写进 profile 的 `cordis.patch.yml`（`plugin-market` 行的 `config.indexes`），两种方式效果相同：
+这样装升级要卸载重装。想要插件页出现 **Update** 按钮，加上插件索引再从索引安装：
 
-```yaml
-- id: plugin-market
-  config:
-    indexes:
-      - https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
+```
+https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
 ```
 
 ### 前置条件
