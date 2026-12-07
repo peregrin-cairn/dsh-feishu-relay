@@ -1,6 +1,6 @@
 {
   "name": "dsh-feishu-relay",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "把 DSH 的任务提问、权限审批、轮次结束与报错推送到飞书，可在手机上回答、审批、下发指令。",
