@@ -43,6 +43,14 @@ test('the browser half is described as a page refresh', () => {
   }
 })
 
+test('replacing an installed version is documented as needing a remount', () => {
+  // `application: applied` covers the bundle row, but a running plugin keeps the
+  // modules it loaded; installing over it changes the files and not the instance.
+  const text = read('docs/installation.md')
+  assert.match(text, /关再开/, 'the reader is told how to load the replacement')
+  assert.match(text, /relay\.log/, 'the reader is told how to confirm the switch')
+})
+
 test('the primary install path is Add plugin with the GitHub spec', () => {
   // A new profile has no index configured and may have no Discover tab at all, so the
   // documented first step has to be the control every profile has.

@@ -73,6 +73,8 @@ github:peregrin-cairn/dsh-feishu-relay
 
 装完**刷新网页**：圆环与状态条属于 Client 那一半，网页在加载时建立模块表，刷新后才会出现。
 
+替换已装版本时，磁盘上的文件会更新，但正在运行的实例仍持有旧模块：把插件页里 `dsh-feishu-relay` 这一行**关再开**，让新版本真正加载。判断是否切过去了看 `relay.log` 有没有新的 `lark-cli resolved` 与 `event channel ready`。
+
 ### 2. 加上插件索引（要用一键升级时）
 
 `github:…` 这种分支 spec 装的副本，升级要卸载重装。想让插件页出现 **Update** 按钮，改成从索引安装：DSH 只对「索引里列出了更高版本、且副本钉在某个 commit」的插件提供 Update。
