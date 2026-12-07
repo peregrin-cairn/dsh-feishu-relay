@@ -105,7 +105,7 @@ git+https://github.com/peregrin-cairn/dsh-feishu-relay.git#<40 位 commit>
 2. 索引里列出了更高的 `version`，且 `source.commit` 指向同一个仓库；
 3. 索引里的 `engines.dsh` 接受你正在跑的 DSH 版本。
 
-发版流程是：改 `package.json` 的版本号 → `node scripts/make-index.mjs --commit <sha> --version <版本> --write` → 推 main → 打 tag 并推 tag。
+发版流程是：改 `package.json` 的版本号 → 提交并推 main → 打 `v*` tag 并推 tag，仓库的 `release` 工作流会把索引指向该 tag 并写回 `index.json`。
 
 完整步骤、失败排查与已知延迟见 [`releasing.md`](releasing.md)。
 

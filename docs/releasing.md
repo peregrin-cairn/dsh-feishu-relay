@@ -1,69 +1,90 @@
 # 发版流程
 
-DSH 的「一键升级」依赖仓库根的 `index.json`：它是插件市场索引格式 1 的一份声明，**钉住一个 40 位 commit**。索引由发版时手工生成并提交，`scripts/make-index.mjs` 负责写文件。
+DSH 的「一键升级」依赖仓库根的 `index.json`：它是插件市场索引格式 1 的一份声明，**钉住一个 40 位 commit**。而某个版本的提交在打 tag 之前并不存在，所以索引由 `.github/workflows/release.yml` 在每次推 `v*` tag 时重写并提交回 `main`。
 
 ## 发一个版本的完整步骤
 
 ```powershell
 cd <仓库目录>
 
-# 1. 改版本号：package.json → "version": "0.1.0"，tag 名与它保持一致
+# 1. 改版本号：package.json → "version": "0.1.0"
 
-# 2. 先提交代码改动（版本号在这一步就进了提交）
+# 2. 提交代码（版本号改动包含在这一步里）
 git add -A
 git commit -m "feat: ..."
 
-# 3. 再把这个提交写进索引。生成器会读该提交里的 package.json 核对版本与 engines，
-#    不一致就拒绝写入 —— 所以必须钉「已经含新版本号」的那个提交。
-$sha = git rev-parse HEAD
-node scripts/make-index.mjs --commit $sha --version 0.1.0 --write
-git add index.json
-git commit -m "chore: index 0.1.0"
-
-# 4. 先推 main，再推 tag
+# 3. 先推 main
 git push origin main
-git tag v0.1.0
+
+# 4. 打 tag 并推 tag —— 工作流从这里接手
+git tag -a v0.1.0 -m "dsh-feishu-relay 0.1.0"
 git push origin v0.1.0
 ```
+
+推 tag 后，工作流依次做五件事：
+
+1. `make-index.mjs --commit <tag 提交> --version <tag 版本>` 写索引；
+2. 跑全量测试（`node --test test/*.test.js`）；
+3. 把 `index.json` 提交回 `main`，提交者为 `github-actions[bot]`；
+4. 回读 git 确认 `main` 指向的提交真的列出了这个版本与该提交，否则判红；
+5. 轮询线上索引，报告 CDN 何时可读（缓存未过只告警）。
 
 ## 每一步的作用
 
 | 要求 | 原因 |
 |---|---|
-| 版本号与代码在同一个提交里 | 索引钉的是提交，装下来的是那个提交的 `package.json`；版本号还没提交就生成索引，钉到的就是旧提交 |
-| 生成器核对钉住提交的清单 | 它读 `git show <commit>:package.json`，版本或 `engines.dsh` 对不上就拒绝写入，把问题挡在推送之前 |
-| 索引里的 `commit` 指向真实提交 | DSH 按这个 40 位 commit 去拉代码，写错就装到别的版本或直接失败 |
-| 先推 main，再推 tag | tag 要落在已经存在于远端的提交上，工作流与安装方才能解析 |
-| tag 名与清单版本一致 | 版本号出现在三处：`package.json`、`index.json`、tag 名 |
+| 版本号与代码在同一个提交里，tag 打在那个提交上 | 工作流钉的是 `github.sha`，装下来的是该提交的 `package.json`；版本号还没提交就打 tag，装到的就是旧版本号 |
+| 先推 main，再推 tag | tag 要落在已经存在于远端的提交上，工作流从 `main` 取代码才能看到这次改动 |
+| 生成器核对钉住提交的清单 | `make-index.mjs` 读 `git show <commit>:package.json`，版本或 `engines.dsh` 对不上就拒绝写入，把问题挡在工作流第一步 |
+| tag 名与清单版本一致 | 工作流用 `${TAG#v}` 当索引版本号 |
+| `private: true` 保持不动 | 它作用于 npm 发布，Git 安装按仓库内容工作 |
+
+## 手工补发一次索引
+
+工作流未命中或需要修正时（例如 tag 已推但没触发），在本地补：
+
+```powershell
+$tag = 'v0.1.0'
+$sha = git rev-list -n 1 $tag
+node scripts/make-index.mjs --commit $sha --version ($tag -replace '^v', '') --write
+git add index.json
+git commit -m "chore: publish $tag to the plugin index"
+git push origin main
+```
+
+生成器会核对 `$sha` 里的 `package.json`；版本对不上时先确认 tag 是否打在了包含版本号的提交上。
 
 ## 验证发版结果
 
 ```powershell
-node --test test/*.test.js                  # 含索引与清单版本一致性断言
+node --test test/*.test.js                  # 含「索引最新版本 = 清单版本」与工作流完整性断言
 node -e "const i=require('./index.json');console.log(i.plugins[0].versions[0])"
+
 # 核对钉住的那个提交自己声明的版本：
-git show "$(node -p 'require(\"./index.json\").plugins[0].versions[0].source.commit'):package.json"
+$pin = node -p "require('./index.json').plugins[0].versions[0].source.commit"
+git show "${pin}:package.json"
 ```
 
 ## 已知延迟
 
-`raw.githubusercontent.com` 带 `cache-control: max-age=300`，新版本发布后**约 5 分钟**才能在 DSH 里看到 Update。手工核对时等缓存过去再刷新插件页。
+`raw.githubusercontent.com` 带 `cache-control: max-age=300`，新版本发布后**约 5 分钟**才能在 DSH 里看到 Update。工作流里的回读断言会重试 40 次（每次 10 秒）；手工核对时等这段缓存过去再刷新插件页。
 
 ## 失败怎么定位
 
-| 现象 | 对应的动作 |
+工作流的步骤名就是判据：
+
+| 失败的步骤 | 对应的动作 |
 |---|---|
-| `索引未写入：提交里的 version 是…` | 把版本号改动提交后，钉新的 HEAD 重新生成 |
-| `索引未写入：该提交里的 package.json 读取失败…` | commit 写错或还没提交时出现；核对 `git rev-parse HEAD` |
-| `make-index.mjs` 报错 | 检查 tag 名是不是合法 SemVer、commit 是不是完整 40 位 |
-| 测试里版本一致性失败 | `package.json` 与 `index.json` 的版本没对齐，重新生成索引 |
-| DSH 里装到的还是旧版本 | 索引指向旧提交，或 CDN 缓存未过；先核对 `index.json` 再等缓存 |
-| `git push` 被拒 | 先 `git pull --rebase`，把主线改动并进来再推 |
+| Point the index at this tag | 生成器拒绝了：tag 打在了版本号还没更新的提交上。把版本号提交后重新打 tag |
+| Verify the release before publishing it | 测试失败，最常见的原因是清单版本与 tag 名不一致 |
+| Commit the index | `index.json` 没有变化（该版本已经发布过），或推送被分支保护拒绝 |
+| Confirm main carries this release | 索引已提交但 `main` 指向的不是这次提交，通常是并发推送；重跑工作流 |
+| Report how soon the index becomes readable | 只告警不失败：索引已发布，CDN 仍在缓存旧文件 |
 
 > 一条踩过的坑：`scripts/*.mjs` 里判断「是否被直接执行」必须用 `pathToFileURL(process.argv[1])`。手工拼 `file:///` 在 Windows 上恰好正确，在 Linux 上会得到 `file:////home/...`，脚本于是**静默什么都不做却返回 0**，发布看起来成功、索引其实没变。
 
 ## 发版时遵守的三条
 
-- 用 `scripts/make-index.mjs` 写 `index.json`：它按版本去重、按语义化顺序排序，手工编辑容易漏字段。
+- 让工作流写 `index.json`：它按版本去重覆盖，手工编辑的值会在下一次发布时被冲掉。
 - 每个版本用一个新的 tag：改版本号就递增 tag（`v0.1.0` → `v0.1.1`）。
-- 保持 `private: true`：它作用于 npm 发布，Git 安装按仓库内容工作。
+- 保持 `.github/workflows/release.yml` 存在：`test/workflow.test.js` 会核对它的触发器、钉提交方式与测试步骤。

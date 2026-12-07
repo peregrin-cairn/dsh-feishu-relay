@@ -1,0 +1,110 @@
+name: release
+
+# A tag publishes a version to the plugin index. DSH offers Update only for a
+# Git-installed copy when a configured market index lists a newer version pinning a
+# commit of this repository, so the index has to name the tagged commit — which does
+# not exist until the tag does. Hence this job rather than a hand-maintained file.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # `github.sha` names the tagged commit, so the tag object itself is not
+          # needed; the full history gives the index commit a real ancestry to push.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          # The test runner only expands a glob argument from Node 22 on, and the
+          # package is developed on 24. Bash expands the pattern below either way.
+          node-version: '24'
+
+      - name: Point the index at this tag
+        # The generator reads package.json from the tagged commit and refuses to write
+        # an entry whose version or engines disagree, so a tag created before the
+        # version bump fails here instead of publishing a misleading release.
+        env:
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: node scripts/make-index.mjs --commit "$COMMIT" --version "${TAG#v}" --write
+
+      - name: Verify the release before publishing it
+        # index.test.js asserts the newest indexed version is the manifest version,
+        # so this must run after the rewrite above.
+        run: node --test test/*.test.js
+
+      - name: Commit the index
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.json
+          if git diff --cached --quiet; then
+            echo "::error::index.json already named ${TAG}; nothing was published"
+            exit 1
+          fi
+          git commit -m "chore: publish ${TAG} to the plugin index"
+          # Another push may have landed while the tests ran.
+          git fetch origin main
+          git rebase origin/main
+          git push origin HEAD:main
+
+      - name: Confirm main carries this release
+        # The authoritative check, and the one this job fails on: the commit main now
+        # points at must list the version at the tagged commit. Reading git avoids the
+        # CDN, whose cache made an earlier version of this check report a good publish
+        # as a failure.
+        env:
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          REMOTE_SHA="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$HEAD_SHA" != "$REMOTE_SHA" ]; then
+            echo "::error::main is ${REMOTE_SHA} but this job committed ${HEAD_SHA}"
+            exit 1
+          fi
+          node scripts/make-index.mjs --check --commit "$COMMIT" --version "${TAG#v}"
+
+      - name: Report how soon the index becomes readable
+        # raw.githubusercontent caches for five minutes, so DSH can take that long to
+        # offer the new version. A stale read is expected, not a failure.
+        env:
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          URL='https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json'
+          VERSION="${TAG#v}"
+          for attempt in $(seq 1 40); do
+            if curl -fsS "$URL" -o index-live.json 2>/dev/null; then
+              if node -e '
+                const [version, commit] = process.argv.slice(1)
+                const entry = JSON.parse(require("node:fs").readFileSync("index-live.json", "utf8"))
+                  .plugins?.[0]?.versions?.find((member) => member.version === version)
+                process.exit(entry !== undefined && entry.source?.commit === commit ? 0 : 1)
+              ' "$VERSION" "$COMMIT"; then
+                echo "readable now: ${VERSION} at ${COMMIT}"
+                exit 0
+              fi
+            fi
+            echo "attempt ${attempt}: the CDN still serves the previous index"
+            sleep 10
+          done
+          echo "::warning::the index is published but the CDN still serves the previous copy; it refreshes within five minutes"
