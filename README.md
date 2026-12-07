@@ -9,14 +9,14 @@
 1. 左侧栏 **插件（Plugins）** → **添加插件（Add plugin）**，在包名栏输入：
 
    ```
-   dsh-feishu-relay
+   github:peregrin-cairn/dsh-feishu-relay
    ```
 
 2. 点 **安装**。装完 Host 那一半立即开始工作（事件通道、发消息、`/relay on`），结果里的 `application` 是 `applied`。
 
 3. 刷新网页。圆环与状态条属于 Client 那一半，网页在加载时建立模块表，刷新后才会出现。
 
-包名装在 npm registry 上，插件页的 **Update** 直接从 npm 取新版本。也可以改用 Git 装法（`github:peregrin-cairn/dsh-feishu-relay#<40 位 commit>`），那种副本的更新由插件索引提供：
+这样装升级要卸载重装。想要插件页出现 **Update** 按钮，加上插件索引再从索引安装：
 
 ```
 https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json

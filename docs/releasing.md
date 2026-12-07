@@ -1,13 +1,6 @@
 # 发版流程
 
-一次发版把同一个版本送到两条安装渠道，各自由一个工作流完成：
-
-| 渠道 | 装法 | 更新来自 | 工作流 |
-|---|---|---|---|
-| Git | `github:peregrin-cairn/dsh-feishu-relay#<commit>` | 插件索引 | `.github/workflows/release.yml` |
-| npm | `dsh-feishu-relay@<版本>` | npm registry | `.github/workflows/publish.yml` |
-
-DSH 只为这两种来源提供 Update：Git 副本读插件索引，registry 副本直接读 registry（`plugin-manager/README.md:58`）。索引是插件市场索引格式 1 的一份声明，**钉住一个 40 位 commit**；某个版本的提交在打 tag 之前并不存在，所以索引由工作流在推 `v*` tag 时重写并提交回 `main`。
+DSH 的「一键升级」依赖仓库根的 `index.json`：它是插件市场索引格式 1 的一份声明，**钉住一个 40 位 commit**。而某个版本的提交在打 tag 之前并不存在，所以索引由 `.github/workflows/release.yml` 在每次推 `v*` tag 时重写并提交回 `main`。
 
 ## 发一个版本的完整步骤
 
@@ -36,28 +29,6 @@ git push origin v0.1.0
 4. 回读 git 确认 `main` 指向的提交真的列出了这个版本与该提交，否则判红；
 5. 轮询线上索引，报告 CDN 何时可读（缓存未过只告警）。
 
-同一个 tag 还会触发 `publish.yml`：核对 tag 名与 `package.json` 版本一致 → 跑全量测试 → `npm publish` → 回读 registry 确认该版本可查。没有配置 `NPM_TOKEN` 时这一步是 **skip**（只留一条 notice），Git 渠道照常发布。
-
-## 配置 npm 发布
-
-1. 在 GitHub 仓库的 Settings → Secrets and variables → Actions 里加 `NPM_TOKEN`，值取 npm 的 **Automation** token（Account → Access Tokens）。
-2. 之后每次推 `v*` tag，`publish.yml` 自动发布；版本号已存在时 npm 会拒绝，所以每个版本必须递增。
-
-手工发布（不经工作流）：
-
-```powershell
-npm login
-npm publish --access public
-```
-
-发布前可以本地核对会打进包里的文件：
-
-```powershell
-npm pack --dry-run
-```
-
-`files` 里列出的内容才会进包；`cordis.patch.yml`、`client.js`、`icon.svg`、`locale/*.json`、`src/` 都要列进去，`test/publish.test.js` 会核对这一点。
-
 ## 每一步的作用
 
 | 要求 | 原因 |
@@ -65,8 +36,8 @@ npm pack --dry-run
 | 版本号与代码在同一个提交里，tag 打在那个提交上 | 工作流钉的是 `github.sha`，装下来的是该提交的 `package.json`；版本号还没提交就打 tag，装到的就是旧版本号 |
 | 先推 main，再推 tag | tag 要落在已经存在于远端的提交上，工作流从 `main` 取代码才能看到这次改动 |
 | 生成器核对钉住提交的清单 | `make-index.mjs` 读 `git show <commit>:package.json`，版本或 `engines.dsh` 对不上就拒绝写入，把问题挡在工作流第一步 |
-| tag 名与清单版本一致 | 索引工作流用 `${TAG#v}` 当版本号；发布工作流按它核对，不一致直接失败 |
-| `private` 保持为 `false` | 它决定 `npm publish` 能否进行；Git 安装不看这个字段 |
+| tag 名与清单版本一致 | 工作流用 `${TAG#v}` 当索引版本号 |
+| `private: true` 保持不动 | 它作用于 npm 发布，Git 安装按仓库内容工作 |
 
 ## 手工补发一次索引
 
