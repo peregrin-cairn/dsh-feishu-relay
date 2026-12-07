@@ -9,11 +9,12 @@ cd <仓库目录>
 
 # 1. 改版本号：package.json → "version": "0.1.0"，tag 名与它保持一致
 
-# 2. 提交代码改动
+# 2. 先提交代码改动（版本号在这一步就进了提交）
 git add -A
 git commit -m "feat: ..."
 
-# 3. 把索引指向这次提交（本地测试里「最新索引版本 = 清单版本」靠它成立）
+# 3. 再把这个提交写进索引。生成器会读该提交里的 package.json 核对版本与 engines，
+#    不一致就拒绝写入 —— 所以必须钉「已经含新版本号」的那个提交。
 $sha = git rev-parse HEAD
 node scripts/make-index.mjs --commit $sha --version 0.1.0 --write
 git add index.json
@@ -29,7 +30,8 @@ git push origin v0.1.0
 
 | 要求 | 原因 |
 |---|---|
-| 改完 `package.json` 就重新生成索引 | 测试断言「索引里最新的版本 = 清单里的版本」，两者必须同一次提交里对齐 |
+| 版本号与代码在同一个提交里 | 索引钉的是提交，装下来的是那个提交的 `package.json`；版本号还没提交就生成索引，钉到的就是旧提交 |
+| 生成器核对钉住提交的清单 | 它读 `git show <commit>:package.json`，版本或 `engines.dsh` 对不上就拒绝写入，把问题挡在推送之前 |
 | 索引里的 `commit` 指向真实提交 | DSH 按这个 40 位 commit 去拉代码，写错就装到别的版本或直接失败 |
 | 先推 main，再推 tag | tag 要落在已经存在于远端的提交上，工作流与安装方才能解析 |
 | tag 名与清单版本一致 | 版本号出现在三处：`package.json`、`index.json`、tag 名 |
@@ -39,6 +41,8 @@ git push origin v0.1.0
 ```powershell
 node --test test/*.test.js                  # 含索引与清单版本一致性断言
 node -e "const i=require('./index.json');console.log(i.plugins[0].versions[0])"
+# 核对钉住的那个提交自己声明的版本：
+git show "$(node -p 'require(\"./index.json\").plugins[0].versions[0].source.commit'):package.json"
 ```
 
 ## 已知延迟
@@ -49,6 +53,8 @@ node -e "const i=require('./index.json');console.log(i.plugins[0].versions[0])"
 
 | 现象 | 对应的动作 |
 |---|---|
+| `索引未写入：提交里的 version 是…` | 把版本号改动提交后，钉新的 HEAD 重新生成 |
+| `索引未写入：无法读取该提交里的…` | commit 写错或还没提交时出现；核对 `git rev-parse HEAD` |
 | `make-index.mjs` 报错 | 检查 tag 名是不是合法 SemVer、commit 是不是完整 40 位 |
 | 测试里版本一致性失败 | `package.json` 与 `index.json` 的版本没对齐，重新生成索引 |
 | DSH 里装到的还是旧版本 | 索引指向旧提交，或 CDN 缓存未过；先核对 `index.json` 再等缓存 |

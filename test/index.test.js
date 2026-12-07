@@ -8,10 +8,14 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { compareSemver, indexMismatch, parseSemver, upsertVersion } from '../scripts/make-index.mjs'
+import {
+  compareSemver, indexMismatch, parseSemver, pinnedManifestMismatch, readManifestAtCommit, upsertVersion,
+} from '../scripts/make-index.mjs'
 
 const index = JSON.parse(readFileSync(new URL('../index.json', import.meta.url), 'utf8'))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -114,4 +118,66 @@ test('the script really runs when invoked directly', () => {
   const wrong = spawnSync(process.execPath, [fileURLToPath(script), '--check', '--commit', 'b'.repeat(40)], { encoding: 'utf8' })
   assert.notEqual(wrong.status, 0, 'a mismatched commit must fail, not exit silently')
   assert.match(`${wrong.stdout}${wrong.stderr}`, /未就绪/)
+})
+
+test('a matching pin reports nothing', () => {
+  const clean = pinnedManifestMismatch({
+    version: '0.1.0',
+    engines: { dsh: '^0.2.3-alpha.4' },
+    manifest: { version: '0.1.0', engines: { dsh: '^0.2.3-alpha.4' } },
+  })
+  assert.equal(clean, undefined)
+})
+
+test('a pin that predates the version bump is reported, naming both versions', () => {
+  // This is the real failure: the index named the parent commit, whose manifest still
+  // said 0.3.0, so installing that release replaced the plugin with code declaring a
+  // version it cannot run on.
+  const problem = pinnedManifestMismatch({
+    version: '0.1.0',
+    engines: { dsh: '^0.2.3-alpha.4' },
+    manifest: { version: '0.3.0', engines: { dsh: '^0.2.2-rc.3' } },
+  })
+  assert.match(problem, /0\.3\.0/)
+  assert.match(problem, /0\.1\.0/)
+  assert.match(problem, /\^0\.2\.2-rc\.3/)
+})
+
+test('an unreachable commit is reported rather than assumed fine', () => {
+  assert.match(pinnedManifestMismatch({ version: '0.1.0', engines: {}, manifest: undefined }), /读取/)
+})
+
+test('the manifest of a real commit is read from git, and an unknown one yields nothing', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'relay-git-'))
+  try {
+    const run = (args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+    run(['init', '-q', '-b', 'main'])
+    run(['config', 'user.email', 'example@example.com'])
+    run(['config', 'user.name', 'example'])
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'x', version: '0.1.0', engines: { dsh: '^0.2.3-alpha.4' } }))
+    run(['add', '-A'])
+    run(['commit', '-q', '-m', 'first'])
+    const head = run(['rev-parse', 'HEAD']).stdout.trim()
+
+    const found = readManifestAtCommit(head, { cwd: repo })
+    assert.equal(found.version, '0.1.0')
+    assert.equal(found.engines.dsh, '^0.2.3-alpha.4')
+
+    assert.equal(readManifestAtCommit('c'.repeat(40), { cwd: repo }), undefined)
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('writing an entry whose pin carries another version fails and leaves the file alone', () => {
+  // The generator must refuse, because the mistake is invisible until after a push.
+  const script = new URL('../scripts/make-index.mjs', import.meta.url)
+  const before = readFileSync(new URL('../index.json', import.meta.url), 'utf8')
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8',
+  }).stdout.trim()
+  const run = spawnSync(process.execPath, [fileURLToPath(script), '--commit', head, '--version', '9.9.9', '--write'], { encoding: 'utf8' })
+  assert.equal(run.status, 1, 'a mismatched pin must be refused')
+  assert.match(`${run.stdout}${run.stderr}`, /9\.9\.9/)
+  assert.equal(readFileSync(new URL('../index.json', import.meta.url), 'utf8'), before, 'index.json stays untouched')
 })

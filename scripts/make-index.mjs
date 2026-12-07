@@ -25,6 +25,7 @@
  * that commit, which is what a release job needs to know before publishing.
  */
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -160,12 +161,57 @@ export function indexMismatch(index, { name, version, commit }) {
   return undefined
 }
 
+/**
+ * Reads `package.json` as it exists in one commit.
+ *
+ * The index installs a tree, not the working directory, so what matters is the
+ * manifest inside the pinned commit. Reading it from git is the only way to know.
+ *
+ * @param commit - the 40-hex commit the index would pin.
+ * @param cwd - the repository directory.
+ * @returns the parsed manifest, or undefined when git cannot produce it.
+ */
+export function readManifestAtCommit(commit, { cwd } = {}) {
+  const shown = spawnSync('git', ['show', `${commit}:package.json`], { cwd, encoding: 'utf8' })
+  if (shown.status !== 0) return undefined
+  try {
+    return JSON.parse(shown.stdout)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether the commit an entry pins actually declares that version.
+ *
+ * Publishing an entry whose commit predates the version bump installs a tree that
+ * announces a different version and a different DSH requirement, so DSH either
+ * refuses it or installs something older than the release claims. The mistake is
+ * invisible until after the push, which is why it is checked before writing.
+ *
+ * @returns a sentence naming the difference, or undefined when they agree.
+ */
+export function pinnedManifestMismatch({ version, engines, manifest }) {
+  if (manifest === undefined) return '无法读取该提交里的 package.json：确认 commit 存在且已推送'
+  const problems = []
+  if (manifest.version !== version) {
+    problems.push(`提交里的 version 是 ${manifest.version}，索引要写的是 ${version}`)
+  }
+  const declared = manifest.engines?.dsh
+  const wanted = engines?.dsh
+  if (wanted !== undefined && declared !== wanted) {
+    problems.push(`提交里的 engines.dsh 是 ${declared ?? '（缺失）'}，索引要写的是 ${wanted}`)
+  }
+  return problems.length === 0 ? undefined : problems.join('；')
+}
+
 function parseArgs(argv) {
-  const options = { write: false, check: false }
+  const options = { write: false, check: false, verify: true }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--write') options.write = true
     else if (arg === '--check') options.check = true
+    else if (arg === '--no-verify') options.verify = false
     else if (arg === '--commit') options.commit = argv[++index]
     else if (arg === '--version') options.version = argv[++index]
     else if (arg === '--timestamp') options.timestamp = Number(argv[++index])
@@ -207,6 +253,21 @@ function main() {
     }
     console.error(`index.json 未就绪：${mismatch}`)
     return 1
+  }
+
+  // The working tree is not what gets installed: the pinned commit's own manifest is.
+  // Checking it here turns a mistake into a refusal instead of a silent bad release.
+  if (options.verify) {
+    const problem = pinnedManifestMismatch({
+      version,
+      engines: manifest.engines,
+      manifest: readManifestAtCommit(commit, { cwd: root }),
+    })
+    if (problem !== undefined) {
+      console.error(`索引未写入：${problem}。`)
+      console.error('把版本号改动单独提交，再用 --commit <那个提交> 生成索引；确认无误后加 --no-verify。')
+      return 1
+    }
   }
 
   const existing = current.plugins?.find((member) => member.name === manifest.name)

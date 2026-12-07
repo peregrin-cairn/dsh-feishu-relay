@@ -53,14 +53,14 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796613464,
+          "publishTimestamp": 1796613653,
           "engines": {
             "dsh": "^0.2.3-alpha.4"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/peregrin-cairn/dsh-feishu-relay",
-            "commit": "6e6b8452e5d482d81840e6c3f7f28975d0acb782"
+            "commit": "9c9a5136dea8525dacd2e0e6465eeef7bf70ab86"
           }
         }
       ]
