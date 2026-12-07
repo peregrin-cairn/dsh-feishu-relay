@@ -63,7 +63,13 @@
 
 带索引安装的副本才能**一键升级**：DSH 只对「索引里列出了更高版本、且当前副本钉在某个 commit」的插件提供 Update 按钮。跳过这一步也能装，但升级只能卸载重装。
 
-在 profile 的 `cordis.patch.yml` 里给 `plugin-market` 加一行（已有 `indexes` 就在末尾追加）：
+在 **Plugins** → **Discover** 里添加索引 URL：
+
+```
+https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
+```
+
+「发现」页与设置页直接改 `plugin-market` 的 `indexes` 字段，保存即生效。也可以写进 profile 的 `cordis.patch.yml`（已有 `indexes` 就在末尾追加），两种方式等价：
 
 ```yaml
 - id: plugin-market
@@ -72,11 +78,13 @@
       - https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.json
 ```
 
-改完重启 DSH。
-
 ### 2. 从 Discover 安装
 
 **Plugins** → **Discover** → 找到「飞书值守」→ 安装。
+
+安装结果里的 `application` 就是权威答复：`applied` 表示插件已在运行的 profile 里挂载完成，Host 那一半（事件通道、发消息、`/relay on`）立即工作。只有环境没有 HMR 时它才是 `restart-required`，那时按提示重启一次 DSH。
+
+装完**刷新网页**：圆环与状态条属于 Client 那一半，网页在加载时建立模块表，刷新后才会出现。
 
 DSH 会用索引里的 commit 生成钉死的 spec 安装，形如：
 
@@ -135,7 +143,7 @@ git+https://github.com/peregrin-cairn/dsh-feishu-relay.git#<40 位 commit>
 
 ### 5. 让它生效
 
-**设置 → 插件 → `dsh-feishu-relay` 关再开**（或重启 DSH）。
+改过配置就 **设置 → 插件 → `dsh-feishu-relay` 关再开**，这一行的配置会被重新读取。改的是网页端两项（`webPollMs` / `webToastMs`）时刷新页面即可。
 
 ### 6. 打开值守
 

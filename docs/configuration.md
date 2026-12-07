@@ -3,7 +3,7 @@
 插件：`dsh-feishu-relay`
 配置位置：`dsh-feishu-relay/cordis.patch.yml`（插件自带默认值），或在 profile 的 `cordis.patch.yml` 里用同名行覆盖。
 
-改完配置后：**设置 → 插件 → `dsh-feishu-relay` 关再开**（或重启 DSH）生效；网页端两项（`webPollMs` / `webToastMs`）改完刷新页面即可。
+改完配置后：**设置 → 插件 → `dsh-feishu-relay` 关再开**，这一行会按新配置重新挂载；网页端两项（`webPollMs` / `webToastMs`）改完刷新页面即可。
 
 ---
 
