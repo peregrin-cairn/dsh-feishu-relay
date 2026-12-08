@@ -50,6 +50,49 @@ export function shouldRoll(sections, budget) {
   return Number(sections) >= limit
 }
 
+/**
+ * The document section for one question: the card asks, this holds the reasoning.
+ *
+ * Nothing here is squeezed. The card's background is capped at a couple of sentences
+ * so it fits a phone screen, while this keeps the whole excerpt and every option, so
+ * a decision made from the document has what the card had to drop.
+ *
+ * @param at - the section stamp, `YYYY-MM-DD HH:MM:SS`.
+ * @param question - `{ header, question, detail, options }` as the host sent it.
+ * @param context - the assistant text the question was built on.
+ */
+export function questionSection({ at, question = {}, context } = {}) {
+  const lines = [`## ${oneLine(at)} 提问`]
+  const head = oneLine(question.header)
+  const asked = oneLine(question.question)
+  lines.push('')
+  lines.push(head === '' ? `问题：${asked}` : `问题：[${head}] ${asked}`)
+  const detail = String(question.detail ?? '').trim()
+  if (detail !== '') {
+    lines.push('')
+    lines.push(detail)
+  }
+  const background = String(context ?? '').trim()
+  if (background !== '') {
+    lines.push('')
+    lines.push('背景：')
+    lines.push('')
+    lines.push(background)
+  }
+  const options = Array.isArray(question.options) ? question.options : []
+  if (options.length > 0) {
+    lines.push('')
+    lines.push('选项：')
+    lines.push('')
+    options.forEach((option, index) => {
+      const label = oneLine(option?.label)
+      const description = oneLine(option?.description)
+      lines.push(`${index + 1}. ${label}${description === '' ? '' : ` — ${description}`}`)
+    })
+  }
+  return `${lines.join('\n')}\n`
+}
+
 /** lark-cli argv for creating the daily document. */
 export function buildCreateArgs({ title, content, folderToken } = {}) {
   const args = [
@@ -120,7 +163,7 @@ export function buildAnchorUrl(docUrl, blockId) {
  * `## 15:30:42`, and both forms have to be readable.
  */
 export function clockOfSection(section) {
-  const match = String(section ?? '').match(/^## ((?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?)\s*$/m)
+  const match = String(section ?? '').match(/^## ((?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?)(?: \S+)?\s*$/m)
   return match === null ? '' : match[1]
 }
 

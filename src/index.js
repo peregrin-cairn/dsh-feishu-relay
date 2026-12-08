@@ -27,6 +27,7 @@ import {
   localDate,
   pickDocByTitle,
   publishTurnSection,
+  questionSection,
   sectionMarkdown,
 } from './docs.js'
 import { Config } from './config.js'
@@ -416,13 +417,14 @@ export function apply(ctx, config = {}) {
   }
 
   /**
-   * Creates or appends the session's document and returns its link, or undefined.
+   * Appends one section to the session's document and returns its link, or undefined.
    *
    * `session` keeps one document per conversation and starts a new one after
-   * `docRollAfterSections`; `daily` keeps the earlier per-day behaviour for anyone who
-   * prefers it.
+   * `docRollAfterSections`; `daily` keeps the earlier per-day behaviour.
+   *
+   * @param build - receives the section stamp and returns that section's markdown.
    */
-  async function ensureSessionDoc(sessionId, label, summary, body, metrics = {}) {
+  async function appendDocSection(sessionId, label, build) {
     const mode = settings.docMode ?? 'session'
     if (mode === 'off') return undefined
     const id = String(sessionId)
@@ -444,18 +446,9 @@ export function apply(ctx, config = {}) {
     const found = await findDailyDoc(title)
     const reusable = perDay ? record?.date === date : record !== undefined && !roll
     const cached = found ?? (reusable ? record : undefined) ?? (perDay ? docCache.get(id) : undefined)
-    const section = sectionMarkdown({
-      // Local date and clock: a session document outlives a day, so `15:30:42` alone
-      // no longer locates a section.
-      at: perDay ? localClock() : localStamp(),
-      durationMs: metrics.durationMs,
-      tools: metrics.tools,
-      files: metrics.files,
-      points: summary.points,
-      todo: summary.todo,
-      body,
-      maxChars: Number(settings.docSectionChars) || 8000,
-    })
+    // Local date and clock: a session document outlives a day, so `15:30:42` alone
+    // no longer locates a section.
+    const section = build(perDay ? localClock() : localStamp())
     const reuse = cached !== undefined
     const published = await publishTurnSection({
       runCli: (args) => bridge.runCli(args),
@@ -477,6 +470,31 @@ export function apply(ctx, config = {}) {
     await Promise.resolve(state.setDoc(docKey, saved))
       .catch((error) => logger.warn(`document record failed for ${id}: ${String(error)}`))
     return published
+  }
+
+  /** Writes the turn's section: conclusion, points, decision and full body. */
+  async function ensureSessionDoc(sessionId, label, summary, body, metrics = {}) {
+    return appendDocSection(sessionId, label, (at) => sectionMarkdown({
+      at,
+      durationMs: metrics.durationMs,
+      tools: metrics.tools,
+      files: metrics.files,
+      points: summary.points,
+      todo: summary.todo,
+      body,
+      maxChars: Number(settings.docSectionChars) || 8000,
+    }))
+  }
+
+  /**
+   * Writes the question's own section, so the card can stay a card.
+   *
+   * The card is capped at eight lines; the reasoning behind a question usually is not.
+   * Opting out returns undefined, and the card then carries the longer background.
+   */
+  async function ensureQuestionDoc(sessionId, label, question, context) {
+    if (settings.questionDoc === false) return undefined
+    return appendDocSection(sessionId, label, (at) => questionSection({ at, question, context }))
   }
 
   /** Looks up today's document by title; undefined when the search fails. */
@@ -649,6 +667,11 @@ export function apply(ctx, config = {}) {
   inbound = createInbound({
     state, bridge, config: settings, logger,
     labelOf,
+    /**
+     * Writes the question's own document section before the card goes out, so the card
+     * can link to the full reasoning instead of squeezing it into eight lines.
+     */
+    questionDoc: ensureQuestionDoc,
     /** Sessions whose turn is currently running, newest last. */
     running: () => [...runningSessions],
     /** One line about what a running session is doing right now. */

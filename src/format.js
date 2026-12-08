@@ -36,6 +36,23 @@ export const RECEIPT_ECHO_MAX = 32
 export const QUESTION_CONTEXT_MAX = 200
 
 /**
+ * Background a question card carries when the document holds the full excerpt.
+ *
+ * Two sentences are enough to judge most questions on a phone; the rest is one tap
+ * away, and spending the card's eight lines on prose hides the options.
+ */
+export const QUESTION_BRIEF_MAX = 120
+
+/**
+ * Longest one option line may be, including its description.
+ *
+ * A phone shows about twenty CJK characters per line, so a sixty-character option wraps
+ * three times and pushes the rest of the card off the screen. The documents holds the
+ * full description.
+ */
+export const OPTION_MAX = 40
+
+/**
  * Longest a single point may be in a turn-end summary.
  *
  * This is the room a whole sentence needs. A shorter budget made the summarizer cut
@@ -247,29 +264,35 @@ export function renderReceipt({ action, label, echo, reason, next } = {}) {
 }
 
 /** `【提问 · 需你回复】`: question, capped background, options, one reply hint. */
-export function renderQuestion({ label, header, question, detail, context, options = [], multiSelect = false } = {}) {
+export function renderQuestion({ label, header, question, detail, context, options = [], multiSelect = false, docUrl } = {}) {
+  const link = oneLine(docUrl)
   const lines = [`${PREFIX.question.replace('】', ' · 需你回复】')}${oneLine(label)}`]
   const head = oneLine(header)
   lines.push(oneLine(head === '' ? `问题：${oneLine(question)}` : `问题：[${head}] ${oneLine(question)}`))
-  const detailText = oneLine(stripMarkdown(detail))
+  // With a document link the card keeps a brief; without one it keeps the longer
+  // background, because that is the only place the reasoning can live.
+  const detailText = link === '' ? oneLine(stripMarkdown(detail)) : ''
   if (detailText !== '') lines.push(detailText)
   // Pass the question so a background sentence that merely restates it is dropped.
-  const contextText = condense(context, QUESTION_CONTEXT_MAX, { question })
+  const contextText = condense(context, link === '' ? QUESTION_CONTEXT_MAX : QUESTION_BRIEF_MAX, { question })
   if (contextText !== '') lines.push(`背景：${contextText}`)
 
   const hint = multiSelect
     ? '回复序号（多选用 1,3），也可直接回复文字。'
     : '回复序号，也可直接回复文字。'
-  const budget = 8 - lines.length - 1
+  // One line is reserved for the link when there is one.
+  const budget = 8 - lines.length - 1 - (link === '' ? 0 : 1)
   if (options.length > 0) {
     const shown = options.length > budget ? Math.max(1, budget - 1) : options.length
     options.slice(0, shown).forEach((option, index) => {
       const description = oneLine(option?.description)
-      lines.push(`${index + 1}) ${oneLine(option?.label)}${description === '' ? '' : ` — ${description}`}`)
+      const line = `${index + 1}) ${oneLine(option?.label)}${description === '' ? '' : ` — ${description}`}`
+      lines.push(truncate(line, OPTION_MAX))
     })
     if (options.length > shown) lines.push(`…另有 ${options.length - shown} 项，回复序号前请到网页查看`)
   }
   lines.push(hint)
+  if (link !== '') lines.push(`详情：${link}`)
   return lines.join('\n')
 }
 

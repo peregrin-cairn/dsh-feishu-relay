@@ -13,7 +13,8 @@ export function createQuestionResponder({
   logger,
   beginNative,
   firstOfNative,
-  contextTail,
+    contextTail,
+    questionDoc,
 }) {
   return async function respond(request, next) {
     if (request.wait?.timed === true) {
@@ -63,7 +64,16 @@ export function createQuestionResponder({
         if (notice !== undefined) noticeIds.push(notice.id)
 
         const context = contextTail === undefined ? undefined : await contextTail(sessionId).catch(() => undefined)
-        const sent = await bridge.send(renderQuestion(question, label, context), relayKey('q', `${requestId}:${question.id}`))
+        // The document holds the full background and every option; the card links to
+        // it and keeps only a brief, so the options stay visible on a phone.
+        const written = questionDoc === undefined
+          ? undefined
+          : await questionDoc(sessionId, label, question, context).catch((error) => {
+            logger?.warn?.(`[dsh-feishu-relay] question document failed: ${String(error)}`)
+            return undefined
+          })
+        const card = renderQuestion(question, label, context, written?.url)
+        const sent = await bridge.send(card, relayKey('q', `${requestId}:${question.id}`))
         const messageId = sent?.data?.message_id
         if (messageId !== undefined) feishuMessageIds.push(messageId)
         await state.putRequest({ requestId, sessionId, kind: 'question', questionIds: [question.id], feishuMessageIds: [...feishuMessageIds] })
@@ -142,7 +152,7 @@ export function createQuestionResponder({
   }
 }
 
-export function renderQuestion(question, label, context) {
+export function renderQuestion(question, label, context, docUrl) {
   return renderQuestionCard({
     label,
     header: question.header,
@@ -151,6 +161,7 @@ export function renderQuestion(question, label, context) {
     context,
     options: question.options ?? [],
     multiSelect: question.multiSelect === true,
+    docUrl,
   })
 }
 

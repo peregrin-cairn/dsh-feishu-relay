@@ -24,7 +24,9 @@ import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { resolveCli } from './lark.mjs'
 
-const CLOCK_LINE = /^## ((?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?)\s*$/
+// A section may carry a tag after its stamp — `## 2026-12-08 15:30:42 提问` — because a
+// question gets its own section so the card can stay short.
+const CLOCK_LINE = /^## ((?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?)(?: \S+)?\s*$/
 const ANY_H2 = /^## /
 const DEEP_HEADING = /^#{5,6} /
 const POINT_LINE = /^\d+\. /

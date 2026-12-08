@@ -77,6 +77,7 @@ const FIELDS = {
   summaryLlmTimeoutMs: number('LLM 摘要超时（毫秒），超时立即回退规则摘要。', 500, 60_000, 8_000),
   docMode: choice('完整内容落在飞书文档。off 关闭；session 每个会话一份、过长自动分片（默认）；daily 每个会话每天一份。', ['off', 'session', 'daily'], 'session'),
   docRollAfterSections: number('session 模式下，一份文档写满多少条后新开下一份。0 表示一直追加。', 0, 100_000, 200),
+  questionDoc: boolean('提问也写进在线文档，并在卡片上给直达链接。关闭后背景只写在卡片里。', true),
   docFolderToken: string('日文档的父文件夹 token。留空放「我的空间」。'),
   docSectionChars: number('写入文档的正文最大字符数。', 500, 50_000, 8_000),
 }

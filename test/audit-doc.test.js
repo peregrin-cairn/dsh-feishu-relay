@@ -169,3 +169,8 @@ test('the UTC check applies only to today, because an idle session is not a bug'
   const old = ['## 2026-12-01 09:00:00', '', '很久以前。', ''].join('\n')
   assert.doesNotMatch(evaluateDocument(old, { now: new Date(2026, 11, 8, 9, 30, 0) }).join(' '), /UTC/)
 })
+test('a section tagged 提问 is a valid section heading', () => {
+  // Questions get their own section now, so their cards can link to the reasoning.
+  const doc = ['## 2026-12-08 09:00:00 提问', '', '问题：继续吗？', ''].join('\n')
+  assert.doesNotMatch(evaluateDocument(doc, { now: new Date(2026, 11, 8, 9, 30, 0) }).join(' '), /不是时间戳/)
+})

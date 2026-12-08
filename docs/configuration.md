@@ -80,6 +80,7 @@
 | `summaryLlmTimeoutMs` | number | `8000` | LLM 摘要超时；超时立即回退规则摘要，绝不阻塞轮次结束 |
 | `docMode` | string | `session` | 完整正文落在飞书文档：`session` 每个会话一份、超过 `docRollAfterSections` 条后新开下一份（标题是 `## YYYY-MM-DD HH:MM:SS`）；`daily` 每个会话每天一份；`off` 关闭 |
 | `docRollAfterSections` | number | `200` | `session` 模式下，一份文档写满多少条后新开下一份；`0` 表示一直追加 |
+| `questionDoc` | boolean | `true` | 提问也写进在线文档（一节 `## <日期时间> 提问`，含完整背景与全部选项），卡片只留 1～2 句并给直达链接。设为 `false` 时背景只写在卡片里（上限 200 字） |
 | `docFolderToken` | string | 空 | 日文档的父文件夹 token；留空放「我的空间」 |
 | `docSectionChars` | number | `8000` | 写入文档的正文最大字符数 |
 | `notifyDedupeMs` | number | `10000` | 同一会话两次结束通知的最小间隔，防转录抖动导致连推 |
