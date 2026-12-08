@@ -21,11 +21,17 @@ import { readFileSync } from 'node:fs'
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
 const INSTALL_DOCS = ['README.md', 'docs/installation.md', 'docs/configuration.md']
 
-test('no installation document tells the reader to restart DSH', () => {
-  // "重启事件通道" and "重启插件" are real behaviours and stay allowed; a whole
-  // process restart is the claim being refused.
-  for (const name of INSTALL_DOCS) {
+test('a first install never asks for a DSH restart', () => {
+  // Installing applies live, so the README and the configuration page must not send a
+  // new user through a process restart. `docs/installation.md` may mention one, but
+  // only for a code upgrade — see the separation test below.
+  for (const name of ['README.md', 'docs/configuration.md']) {
     assert.doesNotMatch(read(name), /重启\s*DSH/i, `${name} asks for a DSH restart`)
+  }
+  const mentions = read('docs/installation.md').split('\n').filter((line) => /重启\s*DSH/i.test(line))
+  assert.ok(mentions.length > 0, 'the code-upgrade restart is documented')
+  for (const line of mentions) {
+    assert.match(line, /代码|进程/, `a restart is described outside a code upgrade: ${line.trim()}`)
   }
 })
 
@@ -49,6 +55,16 @@ test('replacing an installed version is documented as needing a remount', () => 
   const text = read('docs/installation.md')
   assert.match(text, /关再开/, 'the reader is told how to load the replacement')
   assert.match(text, /relay\.log/, 'the reader is told how to confirm the switch')
+})
+
+test('the docs separate a config reload from a code reload', () => {
+  // A remount re-reads config but keeps the modules already imported: upgrading the
+  // package and toggling the row leaves the old code running, which is exactly how a
+  // released feature appeared to be missing.
+  const text = read('docs/installation.md')
+  assert.match(text, /重启 DSH/)
+  assert.match(text, /模块/)
+  assert.match(text, /只能说明插件重挂/, 'the log is described as proof of a remount, not of the code')
 })
 
 test('the primary install path is Add plugin with the GitHub spec', () => {
