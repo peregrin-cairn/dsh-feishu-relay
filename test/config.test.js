@@ -91,8 +91,10 @@ test('a non-object config is reported instead of throwing', () => {
 test('摘要与文档的枚举只接受约定值', () => {
   assert.deepEqual(validateConfig({ summaryMode: 'digest' }), { value: { summaryMode: 'digest' } })
   assert.deepEqual(validateConfig({ summaryMode: 'auto', docMode: 'daily' }), { value: { summaryMode: 'auto', docMode: 'daily' } })
+  // `session` is the default: one document per conversation, rolled when long.
+  assert.deepEqual(validateConfig({ docMode: 'session' }), { value: { docMode: 'session' } })
   assert.match(validateConfig({ summaryMode: 'llm' }).issues[0].message, /must be one of: digest, auto, off/)
-  assert.match(validateConfig({ docMode: 'per-turn' }).issues[0].message, /must be one of: off, daily/)
+  assert.match(validateConfig({ docMode: 'per-turn' }).issues[0].message, /must be one of: off, session, daily/)
 })
 
 test('摘要数值受上下界约束，越界会被拒绝而不是截断', () => {

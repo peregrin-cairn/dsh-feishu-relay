@@ -28,6 +28,13 @@ function firstSentence(text, max) {
   if (trimmed === '') return ''
   const match = trimmed.match(SENTENCE_END)
   const head = match === null ? trimmed : trimmed.slice(0, match.index + 1)
+  if (head.length <= max) return head
+  // The first sentence does not fit. End the bullet at its last clause boundary so it
+  // reads as a statement; a mid-sentence cut with `…` is neither a summary nor a
+  // detail, and the document already holds the whole sentence.
+  const clause = head.slice(0, max)
+  const boundary = Math.max(clause.lastIndexOf('，'), clause.lastIndexOf('、'), clause.lastIndexOf('；'))
+  if (boundary >= Math.floor(max / 2)) return `${clause.slice(0, boundary + 1)}`
   return truncate(head, max)
 }
 
@@ -92,6 +99,14 @@ export function digestTurn(text, { maxPoints = 5, pointChars = 60 } = {}) {
  * Validates an LLM answer. The model is asked for the same shape as the rule
  * path; anything else is treated as a failed upgrade, never as a partial one.
  */
+/** A point the model cut short: the sentence stops at an ellipsis it added itself. */
+const CUT_SHORT = /(?:…|\.{3,}|。{3,})$/u
+
+/** Removes an ellipsis a model used to end a sentence it could not fit. */
+function uncut(text) {
+  return text.replace(/(?:…|\.{3,}|。{3,})$/u, '').trimEnd()
+}
+
 export function parseLlmPoints(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value.points
@@ -101,6 +116,10 @@ export function parseLlmPoints(value) {
     if (typeof item !== 'string') return undefined
     const text = oneLine(item)
     if (text === '' || text.length > 200) return undefined
+    // A bullet that ends in an ellipsis is a sentence the model gave up on. Sending
+    // it leaves the reader with a fragment, which is neither the summary nor the
+    // detail the document holds.
+    if (CUT_SHORT.test(text)) continue
     points.push(text)
   }
   const todo = value.todo === undefined || value.todo === null
@@ -110,9 +129,8 @@ export function parseLlmPoints(value) {
       : undefined
   // A missing or oversized headline is dropped on its own: the points still carry
   // the summary, and a 200-character "one-liner" would defeat the purpose.
-  const headline = typeof value.headline === 'string' && oneLine(value.headline).length <= 80
-    ? oneLine(value.headline)
-    : undefined
+  const rawHeadline = typeof value.headline === 'string' ? oneLine(value.headline) : ''
+  const headline = rawHeadline === '' || rawHeadline.length > 80 ? undefined : uncut(rawHeadline)
   return { ...(headline === undefined ? {} : { headline }), points, todo }
 }
 
@@ -124,11 +142,12 @@ export function parseLlmPoints(value) {
  */
 export const SUMMARY_SYSTEM_PROMPT = [
   '你是给手机读者写摘要的编辑。只输出 JSON：{"headline":"…","points":["…"],"todo":"…"}。',
-  'headline 是一句话结论，不超过 30 字，回答"这一轮到底改了什么"，让读者只看这一句就够。',
-  'points 最多 3 条，每条不超过 30 字，写结果与影响（修好/新增/删除/改成/通过/现在会怎样）。',
+  'headline 是一句话结论，不超过 40 字，写成完整的一句话，回答"这一轮到底改了什么"，让读者只看这一句就够。',
+  'points 最多 5 条，每条不超过 60 字，必须是完整的句子，写结果与影响（修好/新增/删除/改成/通过/现在会怎样）。',
+  '每条都要写完：写到一半就用省略号结尾的条目会被整条丢弃，读者什么也拿不到；宁可少写一条，也要把话说完。',
   '不要写施工细节：测试数量、重载、文件路径、函数名、"新增 N 个用例"这类内容读者不关心。',
   '不要写过程语（我先、确认一下、接下来、顺便）。不要 Markdown，不要项目符号，句末不加标点。',
-  '待你决定的事写进 todo；没有就省略该字段。',
+  '待你决定的事写进 todo；有多个问题用分号隔开，最多两个；没有就省略该字段。',
 ].join('')
 
 /** Builds the user message; kept pure so the wording is testable. */

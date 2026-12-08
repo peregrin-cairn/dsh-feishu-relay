@@ -23,6 +23,33 @@ export function dailyDocTitle({ sessionTitle, date } = {}) {
   return `${prefix}${truncate(oneLine(sessionTitle) || '会话', room)}${suffix}`
 }
 
+/**
+ * `DSH 值守 · <session> · <short id> [part]`: one document per conversation.
+ *
+ * The id suffix is what keeps two conversations with the same workspace name apart;
+ * without it they would append into the same document. A rolled document adds its
+ * part number so the previous part stays findable by title.
+ */
+export function sessionDocTitle({ sessionTitle, shortId, part = 1 } = {}) {
+  const tail = Number(part) > 1 ? ` ${Number(part)}` : ''
+  const suffix = ` · ${oneLine(shortId)}${tail}`
+  const prefix = 'DSH 值守 · '
+  const room = Math.max(8, TITLE_MAX - prefix.length - suffix.length)
+  return `${prefix}${truncate(oneLine(sessionTitle) || '会话', room)}${suffix}`
+}
+
+/**
+ * Whether the current document has taken enough sections to start another.
+ *
+ * Keyed on sections rather than characters: the vendor publishes no size limit, while
+ * turns are countable. A budget of 0 means no rolling.
+ */
+export function shouldRoll(sections, budget) {
+  const limit = Number(budget)
+  if (!Number.isFinite(limit) || limit <= 0) return false
+  return Number(sections) >= limit
+}
+
 /** lark-cli argv for creating the daily document. */
 export function buildCreateArgs({ title, content, folderToken } = {}) {
   const args = [
@@ -85,9 +112,15 @@ export function buildAnchorUrl(docUrl, blockId) {
   return `${base}#${id}`
 }
 
-/** The `HH:MM:SS` a section starts with, or `''`. */
+/**
+ * The stamp a section starts with, or `''`.
+ *
+ * A session-scoped document outlives a day, so new headings carry the date as well:
+ * `## 2026-12-08 15:30:42`. Documents written before that change keep their bare
+ * `## 15:30:42`, and both forms have to be readable.
+ */
 export function clockOfSection(section) {
-  const match = String(section ?? '').match(/^## (\d{2}:\d{2}(?::\d{2})?)\s*$/m)
+  const match = String(section ?? '').match(/^## ((?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?)\s*$/m)
   return match === null ? '' : match[1]
 }
 
@@ -233,6 +266,15 @@ export function localDate(date = new Date()) {
 export function localClock(date = new Date(), { seconds = true } = {}) {
   const head = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
   return seconds ? `${head}:${pad2(date.getSeconds())}` : head
+}
+
+/**
+ * Local date and clock together: `2026-12-08 15:30:42`.
+ *
+ * The section heading of a session-scoped document, which can hold weeks of turns.
+ */
+export function localStamp(date = new Date()) {
+  return `${localDate(date)} ${localClock(date)}`
 }
 
 function formatDuration(ms) {

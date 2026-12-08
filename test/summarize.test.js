@@ -233,3 +233,39 @@ test('提示词要求一句话结论，并禁止写施工细节', () => {
   assert.ok(/测试|重载|路径/.test(SUMMARY_SYSTEM_PROMPT), SUMMARY_SYSTEM_PROMPT)
   assert.ok(/headline/.test(buildSummaryPrompt('正文', { maxPoints: 3 })), buildSummaryPrompt('正文', { maxPoints: 3 }))
 })
+test('被截断的要点直接丢弃，不把半句话发到手机', () => {
+  // The model used to satisfy a 30-character limit by ending the sentence with `…`,
+  // so the reader received three fragments and no conclusion.
+  const parsed = parseLlmPoints({
+    headline: '文档自洽但执行顺序会卡住…',
+    points: [
+      '按任务表执行会缺 amis-runtime 包，需要补一个归属任务',
+      '根 AGENTS.md 只保留：文档先行、技术栈、目录边界、安全红线、…',
+      'T1 要求五项脚本可跑，但 schema 包到 T4 才建',
+      '流程文档要重建...',
+    ],
+    todo: '是否允许改任务编号；试跑归档是否直接删掉',
+  })
+  assert.deepEqual(parsed.points, [
+    '按任务表执行会缺 amis-runtime 包，需要补一个归属任务',
+    'T1 要求五项脚本可跑，但 schema 包到 T4 才建',
+  ])
+  // An ellipsis on the headline is a cut, not the author's punctuation.
+  assert.equal(parsed.headline, '文档自洽但执行顺序会卡住')
+})
+
+test('全部要点都被丢弃时仍是可用的结果，卡片退回标题与链接', () => {
+  const parsed = parseLlmPoints({ points: ['只写了一半就断…'], todo: undefined })
+  assert.deepEqual(parsed.points, [])
+})
+test('规则摘要宁可退到分句，也不交出半句话', () => {
+  // The card is the summary, so a rule-path bullet has to read as a statement. When
+  // the first sentence is longer than the budget, the last clause boundary within it
+  // is where the bullet ends.
+  const long = '根 AGENTS 只保留文档先行与代码一致硬规则，技术栈与目录边界放在架构文档，安全红线单独一节，其余流程内容全部搬到流程文档里。'
+  const { points } = digestTurn(`# 会话\n\n${long}\n`, { maxPoints: 1, pointChars: 30 })
+  assert.equal(points.length, 1)
+  assert.equal(points[0].endsWith('…'), false, `cut mid-sentence: ${points[0]}`)
+  assert.match(points[0], /^(?!\s)/u)
+  assert.ok(points[0].length <= 30, points[0])
+})

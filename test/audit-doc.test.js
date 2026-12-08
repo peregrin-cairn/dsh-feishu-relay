@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateDocument, splitSections, parseClock } from '../scripts/audit-doc.mjs'
+import { evaluateDocument, splitSections, parseClock, stampDate } from '../scripts/audit-doc.mjs'
 
 const NOW = new Date(2026, 11, 6, 17, 30, 0) // local, matches the fixtures below
 
@@ -139,4 +139,33 @@ test('代码块里引用的「要点」不会让点数重新计数', () => {
     '```',
   ].join('\n')
   assert.ok(!evaluateDocument(doc, { now: NOW }).includes('要点超过 3 条'))
+})
+test('dated section headings are recognised, and old bare clocks still parse', () => {
+  // A session-scoped document keeps weeks of turns, so its headings carry the date.
+  assert.equal(parseClock('2026-12-08 15:30:42'), 15 * 3600 + 30 * 60 + 42)
+  assert.equal(parseClock('15:30:42'), 15 * 3600 + 30 * 60 + 42)
+  assert.deepEqual(stampDate('2026-12-08 15:30:42'), '2026-12-08')
+  assert.equal(stampDate('15:30:42'), undefined)
+})
+
+test('sections are ordered by date first, so a long document does not look inverted', () => {
+  const doc = [
+    '## 2026-12-08 09:00:00', '', '今天这一轮。', '',
+    '## 2026-12-07 23:00:00', '', '昨天那一轮。', '',
+  ].join('\n')
+  assert.deepEqual(evaluateDocument(doc, { now: new Date(2026, 11, 8, 9, 30, 0) }), [])
+})
+
+test('a genuinely inverted long document is still reported', () => {
+  const doc = [
+    '## 2026-12-07 23:00:00', '', '昨天那一轮。', '',
+    '## 2026-12-08 09:00:00', '', '今天这一轮。', '',
+  ].join('\n')
+  assert.match(evaluateDocument(doc, { now: new Date(2026, 11, 8, 9, 30, 0) }).join(' '), /倒序/)
+})
+
+test('the UTC check applies only to today, because an idle session is not a bug', () => {
+  // A document whose newest turn was yesterday would otherwise report an 8-hour drift.
+  const old = ['## 2026-12-01 09:00:00', '', '很久以前。', ''].join('\n')
+  assert.doesNotMatch(evaluateDocument(old, { now: new Date(2026, 11, 8, 9, 30, 0) }).join(' '), /UTC/)
 })

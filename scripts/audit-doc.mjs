@@ -6,7 +6,7 @@
  * after tapping 详情. The failure modes are structural, so they are checked against
  * the real document rather than a rendered string: heading depth collapsed to peer
  * `####`s, sections in the wrong order, UTC timestamps, unbalanced code fences,
- * duplicated paragraphs, a summary that grew past three points.
+ * duplicated paragraphs, a summary that grew past five points.
  *
  * Rules are implemented here independently of `src/docs.js` on purpose — a rule that
  * shares the renderer's assumptions cannot catch the renderer's mistakes.
@@ -24,20 +24,45 @@ import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { resolveCli } from './lark.mjs'
 
-const CLOCK_LINE = /^## (\d{2}:\d{2}(?::\d{2})?)\s*$/
+const CLOCK_LINE = /^## ((?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}(?::\d{2})?)\s*$/
 const ANY_H2 = /^## /
 const DEEP_HEADING = /^#{5,6} /
 const POINT_LINE = /^\d+\. /
 
-/** `HH:MM(:SS)` → seconds since midnight; undefined when it is not a clock. */
+/**
+ * `HH:MM(:SS)` or `YYYY-MM-DD HH:MM(:SS)` → seconds since midnight.
+ *
+ * The date part is dropped here because callers compare within a day; `stampDate`
+ * supplies the date when a document spans several.
+ */
 export function parseClock(text) {
-  const match = String(text ?? '').match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/)
+  const match = String(text ?? '').match(/^(?:\d{4}-\d{2}-\d{2} )?(\d{2}):(\d{2})(?::(\d{2}))?$/)
   if (match === null) return undefined
   const hours = Number(match[1])
   const minutes = Number(match[2])
   const seconds = Number(match[3] ?? 0)
   if (hours > 23 || minutes > 59 || seconds > 59) return undefined
   return hours * 3600 + minutes * 60 + seconds
+}
+
+/** The `YYYY-MM-DD` a section stamp starts with, or undefined for a bare clock. */
+export function stampDate(text) {
+  const match = String(text ?? '').match(/^(\d{4}-\d{2}-\d{2}) /)
+  return match === null ? undefined : match[1]
+}
+
+/**
+ * A comparable position for a stamp, so a document that spans days still orders.
+ *
+ * @returns a sortable number, or undefined when the stamp is not a clock.
+ */
+export function stampOrder(text) {
+  const seconds = parseClock(text)
+  if (seconds === undefined) return undefined
+  const date = stampDate(text)
+  if (date === undefined) return seconds
+  const days = Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000)
+  return Number.isFinite(days) ? days * 86_400 + seconds : seconds
 }
 
 /**
@@ -147,19 +172,27 @@ export function evaluateDocument(markdown, { now = new Date() } = {}) {
   const sections = splitSections(body)
   if (sections.length === 0) return problems
 
-  // Newest first: clocks must not increase down the page.
+  // Newest first: stamps must not increase down the page. A session-scoped document
+  // holds several days, so the comparison includes the date when a stamp carries one.
   for (let index = 1; index < sections.length; index += 1) {
-    const previous = parseClock(sections[index - 1].clock)
-    const current = parseClock(sections[index].clock)
-    if (previous !== undefined && current !== undefined && current > previous) {
+    const previous = stampOrder(sections[index - 1].clock)
+    const current = stampOrder(sections[index].clock)
+    // A mixed document cannot be ordered honestly; only compare like with like.
+    const sameKind = (stampDate(sections[index - 1].clock) === undefined)
+      === (stampDate(sections[index].clock) === undefined)
+    if (sameKind && previous !== undefined && current !== undefined && current > previous) {
       problems.push('小节不是倒序（最新应在最上面）')
       break
     }
   }
 
-  // A UTC timestamp reads as a whole offset behind the reader's clock.
+  // A UTC timestamp reads as a whole offset behind the reader's clock. That only means
+  // something for a stamp from today: a long-lived document legitimately ends days ago.
   const newest = parseClock(sections[0].clock)
-  if (newest !== undefined) {
+  const newestDay = stampDate(sections[0].clock)
+  const todayFloor = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const isToday = newestDay === undefined || newestDay === todayFloor
+  if (newest !== undefined && isToday) {
     const localSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()
     const driftHours = Math.abs(localSeconds - newest) / 3600
     if (driftHours >= 2 && driftHours <= 10) {

@@ -203,11 +203,13 @@ test('完成通知：没有结论时不留空行，没有耗时就不加分隔�
   assert.equal(lines[1], '· 只有一条要点在', text)
 })
 
-test('超过 3 条时只显示 3 条并提示去详情', () => {
-  const text = renderTurnEnd({ label: 'k · 12345678', points: ['一', '二', '三', '四', '五'] })
+test('超过 5 条时只显示 5 条并提示去详情', () => {
+  // Five is the card's budget: it fits a phone screen and still lets a turn be
+  // described in complete sentences rather than three fragments.
+  const text = renderTurnEnd({ label: 'k · 12345678', points: ['一', '二', '三', '四', '五', '六', '七'] })
   const bullets = text.split('\n').filter((line) => line.startsWith('· '))
-  assert.equal(bullets.length, 4, text)
-  assert.equal(bullets[3], '· 另有 2 项见详情', text)
+  assert.equal(bullets.length, 6, text)
+  assert.equal(bullets[5], '· 另有 2 项见详情', text)
 })
 
 test('要点的双重标点仍然不会出现', () => {

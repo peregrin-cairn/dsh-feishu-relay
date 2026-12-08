@@ -78,7 +78,8 @@
 | `summaryPointChars` | number | `60` | 每条要点的最大字符数 |
 | `summaryMinCharsForLlm` | number | `0` | 正文超过多少字符才尝试 LLM 摘要；默认 `0` = 每轮都先试 LLM，失败/超时回退规则摘要 |
 | `summaryLlmTimeoutMs` | number | `8000` | LLM 摘要超时；超时立即回退规则摘要，绝不阻塞轮次结束 |
-| `docMode` | string | `daily` | 完整正文落在飞书文档：`daily` 每个会话每天一份，新小节插到最上面（标题是 `## HH:MM:SS`）；`off` 关闭 |
+| `docMode` | string | `session` | 完整正文落在飞书文档：`session` 每个会话一份、超过 `docRollAfterSections` 条后新开下一份（标题是 `## YYYY-MM-DD HH:MM:SS`）；`daily` 每个会话每天一份；`off` 关闭 |
+| `docRollAfterSections` | number | `200` | `session` 模式下，一份文档写满多少条后新开下一份；`0` 表示一直追加 |
 | `docFolderToken` | string | 空 | 日文档的父文件夹 token；留空放「我的空间」 |
 | `docSectionChars` | number | `8000` | 写入文档的正文最大字符数 |
 | `notifyDedupeMs` | number | `10000` | 同一会话两次结束通知的最小间隔，防转录抖动导致连推 |

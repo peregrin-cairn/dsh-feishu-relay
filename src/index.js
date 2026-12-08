@@ -15,12 +15,15 @@ import { findWorkspaceFiles } from './attachments.js'
 import { resolveLarkCli } from './lark-cli.js'
 import { renderWatchNotice } from './watch-notice.js'
 import { createIdentityGate, createSignInWatcher, describeIdentity, resolveOwner } from './identity.js'
-import { PREFIX, dropNarration, renderFailure, renderTurnEnd, sessionLabel } from './format.js'
+import { PREFIX, dropNarration, renderFailure, renderTurnEnd, sessionLabel, tailClamp } from './format.js'
 import { SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt, summarizeTurn } from './summarize.js'
 import {
   buildSearchArgs,
   dailyDocTitle,
   localClock,
+  localStamp,
+  sessionDocTitle,
+  shouldRoll,
   localDate,
   pickDocByTitle,
   publishTurnSection,
@@ -231,7 +234,9 @@ export function apply(ctx, config = {}) {
         const cap = Math.max(120, Math.floor(limit * (shares[index] ?? 0.15)))
         // Keep the tail: the reason for a question is written right before it, while
         // the opening of the turn is usually still the reader's own request restated.
-        const text = clean.length > cap ? `…${clean.slice(-(cap - 1))}` : clean
+        // Cut at a sentence boundary, because a character cut starts mid-word and
+        // leaves a code span's backtick dangling.
+        const text = clean.length > cap ? `…${tailClamp(clean, cap - 1)}` : clean
         return `［${segment.source}］${text}`
       }).filter((segment) => segment !== undefined).join('\n\n')
     },
@@ -410,23 +415,39 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  /** Creates or appends today's document and returns its link, or undefined. */
-  async function ensureDailyDoc(sessionId, label, summary, body, metrics = {}) {
-    if ((settings.docMode ?? 'daily') !== 'daily') return undefined
+  /**
+   * Creates or appends the session's document and returns its link, or undefined.
+   *
+   * `session` keeps one document per conversation and starts a new one after
+   * `docRollAfterSections`; `daily` keeps the earlier per-day behaviour for anyone who
+   * prefers it.
+   */
+  async function ensureSessionDoc(sessionId, label, summary, body, metrics = {}) {
+    const mode = settings.docMode ?? 'session'
+    if (mode === 'off') return undefined
     const id = String(sessionId)
     const date = localDate()
-    const docKey = `${id}:${date}`
-    const title = dailyDocTitle({ sessionTitle: label, date })
-    const stored = await Promise.resolve(state.getDoc(docKey)).catch(() => undefined)
+    const perDay = mode === 'daily'
+    const shortId = id.slice(-8)
+    const record = await Promise.resolve(state.getDoc(perDay ? `${id}:${date}` : id)).catch(() => undefined)
+    const budget = Number(settings.docRollAfterSections) || 0
+    // A document that has taken its budget starts the next part on the next turn.
+    const roll = perDay ? false : shouldRoll(record?.sections ?? 0, budget)
+    const part = roll ? (Number(record?.part) || 1) + 1 : Number(record?.part) || 1
+    const title = perDay
+      ? dailyDocTitle({ sessionTitle: label, date })
+      : sessionDocTitle({ sessionTitle: label, shortId, part })
+    const docKey = perDay ? `${id}:${date}` : id
     // The title lookup is authoritative, not the record: a reload, a wiped state
     // file or an earlier bug can leave duplicates, and only the oldest document
-    // with this exact title is the one a day's work should live in.
+    // with this exact title is the one this work should live in.
     const found = await findDailyDoc(title)
-    const cached = found ?? (stored?.date === date ? stored : undefined) ?? docCache.get(id)
+    const reusable = perDay ? record?.date === date : record !== undefined && !roll
+    const cached = found ?? (reusable ? record : undefined) ?? (perDay ? docCache.get(id) : undefined)
     const section = sectionMarkdown({
-      // Local wall clock, seconds precision: two turns can end inside the same
-      // minute, and a UTC stamp disagrees with the reader's clock by the offset.
-      at: localClock(),
+      // Local date and clock: a session document outlives a day, so `15:30:42` alone
+      // no longer locates a section.
+      at: perDay ? localClock() : localStamp(),
       durationMs: metrics.durationMs,
       tools: metrics.tools,
       files: metrics.files,
@@ -435,23 +456,26 @@ export function apply(ctx, config = {}) {
       body,
       maxChars: Number(settings.docSectionChars) || 8000,
     })
-    const sameDay = cached !== undefined && cached.date === date
+    const reuse = cached !== undefined
     const published = await publishTurnSection({
       runCli: (args) => bridge.runCli(args),
-      docToken: sameDay ? cached.token : undefined,
-      docUrl: sameDay ? cached.url : undefined,
+      docToken: reuse ? cached.token : undefined,
+      docUrl: reuse ? cached.url : undefined,
       title,
       section,
       folderToken: settings.docFolderToken,
-      onError: (reason) => logger.warn(`daily document failed for ${id}: ${reason}`),
+      onError: (reason) => logger.warn(`document failed for ${id}: ${reason}`),
     })
     if (published === undefined) {
-      logger.warn(`daily document unavailable for ${id}; notification goes out without a link`)
+      logger.warn(`document unavailable for ${id}; notification goes out without a link`)
       return undefined
     }
-    docCache.set(id, { date, token: published.token, url: published.url })
-    await Promise.resolve(state.setDoc(docKey, { date, token: published.token, url: published.url }))
-      .catch((error) => logger.warn(`daily document record failed for ${id}: ${String(error)}`))
+    // `sections` is what the roll decision reads; a fresh document starts at one.
+    const sections = (reuse ? Number(record?.sections ?? 0) : 0) + 1
+    const saved = { date, part, sections, token: published.token, url: published.url }
+    if (perDay) docCache.set(id, saved)
+    await Promise.resolve(state.setDoc(docKey, saved))
+      .catch((error) => logger.warn(`document record failed for ${id}: ${String(error)}`))
     return published
   }
 
@@ -492,7 +516,7 @@ export function apply(ctx, config = {}) {
     logger.info(`summary mode=${summary.mode} points=${summary.points.length} for ${id}`)
     const startedAt = turnStart.get(id)
     const durationMs = startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt)
-    const doc = await ensureDailyDoc(id, label, summary, turn.body, {
+    const doc = await ensureSessionDoc(id, label, summary, turn.body, {
       durationMs,
       tools: turn.tools,
       files: turn.files,

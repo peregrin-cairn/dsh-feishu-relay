@@ -75,7 +75,8 @@ const FIELDS = {
   // instead of restated prose. Set a positive value to spend tokens only on long turns.
   summaryMinCharsForLlm: number('正文超过多少字符才尝试 LLM 摘要（0 表示每次都试）。', 0, 100_000, 0),
   summaryLlmTimeoutMs: number('LLM 摘要超时（毫秒），超时立即回退规则摘要。', 500, 60_000, 8_000),
-  docMode: choice('完整内容落在飞书文档。off 关闭；daily 每个会话每天一份并追加。', ['off', 'daily'], 'daily'),
+  docMode: choice('完整内容落在飞书文档。off 关闭；session 每个会话一份、过长自动分片（默认）；daily 每个会话每天一份。', ['off', 'session', 'daily'], 'session'),
+  docRollAfterSections: number('session 模式下，一份文档写满多少条后新开下一份。0 表示一直追加。', 0, 100_000, 200),
   docFolderToken: string('日文档的父文件夹 token。留空放「我的空间」。'),
   docSectionChars: number('写入文档的正文最大字符数。', 500, 50_000, 8_000),
 }

@@ -35,14 +35,20 @@ export const RECEIPT_ECHO_MAX = 32
 /** Background a question card may carry; the option list must stay visible. */
 export const QUESTION_CONTEXT_MAX = 200
 
-/** Longest a single point may be in a turn-end summary. */
-export const POINT_MAX = 44
+/**
+ * Longest a single point may be in a turn-end summary.
+ *
+ * This is the room a whole sentence needs. A shorter budget made the summarizer cut
+ * sentences short with `…`, which leaves the reader with neither a summary nor a
+ * detail — the document holds the detail, so the card has to finish its thought.
+ */
+export const POINT_MAX = 60
 
 /** Longest the one-line conclusion may be. */
 export const HEADLINE_MAX = 40
 
 /** How many points the "做了什么" field holds before it defers to the document. */
-export const POINTS_IN_CARD = 3
+export const POINTS_IN_CARD = 5
 
 const SESSION_TITLE_MAX = 40
 const DEFAULT_ACTION = '已处理'
@@ -131,6 +137,50 @@ const NARRATION = /^(我|我们|咱们)(先|来|会|要|需要|打算|再看|看
 
 /** Labels the relay itself writes in front of a background segment. */
 const SEGMENT_LABEL = /^［[^］]*］\s*/
+
+/**
+ * The last `cap` characters of `text`, starting at a sentence boundary.
+ *
+ * The reason for a question is written just before it, so the tail is what matters;
+ * cutting by characters started mid-word (`…heck），T1 起才铺功能`) and left a code
+ * span's closing backtick behind. Whole sentences from the end, and no backticks at
+ * all, because the card is plain text.
+ *
+ * @param text - the background prose.
+ * @param cap - the most characters to keep.
+ * @returns the tail, or '' when nothing fits.
+ */
+export function tailClamp(text, cap) {
+  const value = String(text ?? '').replace(/`+/gu, '').trim()
+  if (cap <= 0 || value === '') return ''
+  if (value.length <= cap) return value
+  const sentences = value.split(/(?<=[。！？；!?;\n])/u).map((part) => part.trim()).filter((part) => part !== '')
+  const kept = []
+  let size = 0
+  for (let index = sentences.length - 1; index >= 0; index -= 1) {
+    const sentence = sentences[index]
+    if (size + sentence.length > cap) {
+      // Nothing collected yet means one sentence is longer than the whole budget.
+      if (kept.length === 0) return clampTailToken(sentence, cap)
+      break
+    }
+    kept.unshift(sentence)
+    size += sentence.length
+  }
+  return kept.join('')
+}
+
+/** The tail of one long run of text, moved forward to the next word boundary. */
+function clampTailToken(text, cap) {
+  let start = Math.max(0, text.length - cap)
+  // Step over the remains of a word or identifier the cut landed inside.
+  while (start < text.length - 1 && /[A-Za-z0-9_.-]/u.test(text[start]) && /[A-Za-z0-9_.-]/u.test(text[start - 1] ?? '')) {
+    start += 1
+  }
+  // A leading separator reads like a typo on a card.
+  while (start < text.length - 1 && /[，。、；：)）】」』,.!?;:\s]/u.test(text[start])) start += 1
+  return text.slice(start).trim()
+}
 
 /**
  * Removes narration and restatements of the question from a background block.
@@ -251,13 +301,26 @@ function durationOf(durationMs) {
 }
 
 /** The point that actually needs the person, chosen before prose so it is seen. */
-function decisionOf(todo) {
-  const text = truncate(oneLine(stripMarkdown(todo)), 80)
-  return text === '' ? undefined : text
+/**
+ * The decisions a turn leaves to the reader, at most two.
+ *
+ * `todo` is one model-written field, and it sometimes carries two questions joined by
+ * `；` — "确认两点：试跑归档是否直接删掉；流程文档…". One line of that cannot be
+ * answered from a phone: the reader would have to type a sentence. Split and number
+ * them so a bare `1` answers the first.
+ */
+export function decisionsOf(todo) {
+  const text = oneLine(stripMarkdown(todo))
+  if (text === '') return []
+  return text
+    .split(/[；;\n]+/u)
+    .map((part) => truncate(oneLine(part).replace(/^[\s、,，]+/u, ''), 80))
+    .filter((part) => part !== '')
+    .slice(0, 2)
 }
 
 /**
- * `【完成】` / `【完成 · 需你决定】`: one-line conclusion, up to three bullets, the
+ * `【完成】` / `【完成 · 需你决定】`: one-line conclusion, up to five bullets, the
  * decision, and the full body link on its own untouched line.
  *
  * Every bullet gets its own line. Packing them into one `；`-joined sentence was
@@ -265,9 +328,9 @@ function decisionOf(todo) {
  * with no visual break, and nothing said what the turn actually changed.
  */
 export function renderTurnEnd({ label, durationMs = 0, headline, points = [], todo, docUrl } = {}) {
-  const decision = decisionOf(todo)
+  const decisions = decisionsOf(todo)
   const took = Number(durationMs) > 0 ? ` · ${formatDuration(durationMs)}` : ''
-  const header = decision === undefined
+  const header = decisions.length === 0
     ? `${PREFIX.done}${oneLine(label)}${took}`
     : `${PREFIX.done.replace('】', ' · 需你决定】')}${oneLine(label)}${took}`
   const lines = [header]
@@ -282,7 +345,13 @@ export function renderTurnEnd({ label, durationMs = 0, headline, points = [], to
   for (const point of done) lines.push(`· ${point}`)
   if (points.length > POINTS_IN_CARD) lines.push(`· 另有 ${points.length - POINTS_IN_CARD} 项见详情`)
 
-  if (decision !== undefined) lines.push(`要你决定：${decision}`)
+  // One decision stays on the label's line; several get numbers so a bare digit
+  // answers them without typing a sentence.
+  if (decisions.length === 1) lines.push(`要你决定：${decisions[0]}`)
+  else if (decisions.length > 1) {
+    lines.push('要你决定：')
+    decisions.forEach((decision, index) => lines.push(`  ${index + 1}) ${decision}`))
+  }
   const link = oneLine(docUrl)
   if (link !== '') lines.push(`详情：${link}`)
   return lines.join('\n')
