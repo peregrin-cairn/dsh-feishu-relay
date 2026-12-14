@@ -26,7 +26,7 @@ https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.jso
 
 | 条件 | 怎么做 |
 |---|---|
-| DSH `0.2.x`（最低 `0.2.3-alpha.3`） | 声明在 `package.json` 的 `engines.dsh`（`^0.2.3-alpha.3`），0.2 线上的新版本都兼容 |
+| DSH `0.2.3-alpha.3` 起的 `0.2.x` **和** `0.3.x` | 声明在 `package.json` 的 `engines.dsh`（`>=0.2.3-alpha.3 <0.4.0-0`）。两条线上的版本都兼容，`0.4` 起需要重新核对接口 |
 | 官方飞书连接器插件 `@deepseek-ai/dsh-feishu` | 装上它，它负责安装 `lark-cli`；本插件复用那一份（`src/lark-cli.js`） |
 | 你自己的飞书企业自建应用 | 到 [飞书开放平台](https://open.feishu.cn/) 创建，开通机器人能力，拿到 App ID / Secret |
 | 在 `@deepseek-ai/dsh-feishu` 里**关联应用并登录** | 本插件读 `lark-cli auth status` 取当前登录用户作为被授权的人，并按该用户的 open id 投递消息 |
