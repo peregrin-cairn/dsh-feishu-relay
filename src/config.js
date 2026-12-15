@@ -39,7 +39,6 @@ const FIELDS = {
   larkCli: string('lark-cli 绝对路径。留空时自动使用 profile 里 @deepseek-ai/dsh-feishu 安装的那份。'),
   cwd: string('工作目录，决定附件解析基准与 lark-cli 的 cwd。留空用 DSH 进程当前目录。'),
   stateDir: string('状态与日志目录。留空用 <DSH_HOME>/dsh-feishu-relay。'),
-  newSessionPreset: string('远程新建会话时使用的 agent preset。'),
   watchedSessions: strings('预置值守的会话 ID，等价于对这些会话执行过 /relay on。'),
   safeCommands: strings('免审批的只读命令白名单（正则数组）。留空表示一律需要审批。'),
   bridgeUnwatched: boolean('未值守会话在没有网页客户端时是否也接管。保守用法设 false。', true),
@@ -51,7 +50,6 @@ const FIELDS = {
   questionTimeoutMs: number('提问等待超时（毫秒）。0 表示不限时。', 0, 86_400_000, 0),
   fallbackDelayMs: number('原生卡片弹出后多久再推飞书（毫秒）。0 表示立即双推。', 0, 600_000, 0),
   maxPendingAgeMs: number('重启后视为过期的待回复请求年龄（毫秒）。', 1000, 86_400_000, 900_000),
-  summaryChars: number('轮次摘要的最大字符数。', 200, 200_000, 20_000),
   // Trimmed from 1200: the old default pushed the actual question and options
   // below a wall of quoted text on a phone.
   backgroundChars: number('提问卡背景信息的最大字符数（会先去掉 Markdown）。', 0, 100_000, 200),
@@ -65,7 +63,6 @@ const FIELDS = {
   requestRetentionMs: number('请求记录保留时长（毫秒）。', 60_000, 31_536_000_000, 604_800_000),
   attachMaxFiles: number('单条卡片最多附带文件数。', 0, 20, 3),
   attachMaxFileBytes: number('单个附件大小上限（字节）。', 0, 104_857_600, 2_097_152),
-  attachExcerptChars: number('附件摘要最大字符数。', 0, 100_000, 1_500),
   approvalTimeoutAction: choice('审批超时的处理方式。reject 拒绝（fail-closed），wait 继续等待。', ['reject', 'wait'], 'reject'),
   unknownArgsPolicy: choice('读不到工具调用参数时的处理方式。reject 拒绝，ask 转为追问。', ['reject', 'ask'], 'reject'),
   summaryMode: choice('轮次结束通知的摘要方式。digest 只用规则摘要；auto 长文本优先用宿主 LLM，失败/超时回退规则；off 不发摘要（只报状态行）。', ['digest', 'auto', 'off'], 'auto'),
@@ -86,6 +83,26 @@ const FIELDS = {
 const KIND = Object.fromEntries(Object.entries(FIELDS).map(([key, node]) => [key, node.type]))
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+function defaultValueOf(node) {
+  if (node.type === 'string') return ''
+  if (node.type === 'array') return []
+  return node.meta.default
+}
+
+/**
+ * Fills every documented field with its default and keeps unknown keys from older
+ * profiles. Explicit zeroes are preserved: several numeric fields use 0 to disable
+ * a behavior, and `||` fallbacks must not turn that into the default.
+ */
+export function normalizeSettings(raw = {}) {
+  const input = isPlainObject(raw) ? raw : {}
+  const value = { ...input }
+  for (const [key, node] of Object.entries(FIELDS)) {
+    if (value[key] === undefined || value[key] === null) value[key] = defaultValueOf(node)
+  }
+  return value
+}
 
 /** Collects type and bound problems for one field; returns undefined when it is fine. */
 function fieldIssue(key, node, held) {
