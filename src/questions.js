@@ -1,6 +1,7 @@
 import { parseReply } from './parse.js'
 import { relayKey } from './keys.js'
 import { renderQuestion as renderQuestionCard, renderReceipt, sessionLabel } from './format.js'
+import { buildQuestionCard, buildResolvedCard, canUseQuestionCard } from './cards.js'
 
 export function createQuestionResponder({
   bridge,
@@ -78,14 +79,33 @@ export function createQuestionResponder({
             logger?.warn?.(`[dsh-feishu-relay] question document failed: ${String(error)}`)
             return undefined
           })
-        const card = renderQuestion(question, label, context, written?.url)
-        const sent = await bridge.send(card, relayKey('q', `${requestId}:${question.id}`))
+        const baseText = renderQuestion(question, label, context, written?.url)
+        const useCard = config?.interactiveCards !== false
+          && canUseQuestionCard(question)
+          && typeof bridge.sendCard === 'function'
+        const actionBase = { action: 'question', requestId, questionId: question.id }
+        const cardJson = useCard
+          ? buildQuestionCard({
+            label,
+            header: question.header,
+            question: question.question,
+            detail: question.detail,
+            context,
+            options: question.options,
+            docUrl: written?.url,
+            actionBase,
+          })
+          : undefined
+        const sent = useCard
+          ? await bridge.sendCard(cardJson, relayKey('q', `${requestId}:${question.id}`), { text: baseText })
+          : await bridge.send(baseText, relayKey('q', `${requestId}:${question.id}`))
         const messageId = sent?.data?.message_id
         if (messageId !== undefined) feishuMessageIds.push(messageId)
         await state.putRequest({ requestId, sessionId, kind: 'question', questionIds: [question.id], feishuMessageIds: [...feishuMessageIds] })
 
         let parsed = null
         let answerMessageId
+        let cardAction
         for (let attempt = 0; attempt < retries; attempt += 1) {
           if (request.signal?.aborted === true) throw new Error('question aborted before waiting')
           const attemptAbort = new AbortController()
@@ -101,6 +121,7 @@ export function createQuestionResponder({
               questionId: question.id,
               feishuMessageIds: [...feishuMessageIds],
               currentMessageId: messageId,
+              optionCount: Array.isArray(question.options) ? question.options.length : 0,
               signal: attemptAbort.signal,
             })
             timeout = answerTimeoutMs > 0 ? timeoutValue(answerTimeoutMs) : undefined
@@ -136,6 +157,7 @@ export function createQuestionResponder({
           }
           const payload = normalizeAnswer(outcome.value)
           answerMessageId = payload.messageId
+          cardAction = payload.card
           const reply = payload.text
           if (reply === undefined) {
             if (answerTimeoutMs > 0) throw new Error('no Feishu answer before questionTimeoutMs')
@@ -151,19 +173,31 @@ export function createQuestionResponder({
           }), relayKey('qr', `${requestId}:${attempt}`))
         }
         if (parsed === null) throw new Error('no readable Feishu answer for the question')
+        const resultText = `已答复：${describeAnswer(parsed)}`
+        let cardUpdated = false
+        if (cardAction?.token !== undefined && cardJson !== undefined && typeof bridge.updateCard === 'function') {
+          try {
+            await bridge.updateCard(cardAction.token, buildResolvedCard(cardJson, resultText))
+            cardUpdated = true
+          } catch (error) {
+            logger?.warn?.(`card update failed: ${String(error)}`)
+          }
+        }
         // Confirm receipt: without it the phone shows no sign that the answer
         // arrived, and a person away from the desk answers twice or waits.
-        await replySafely(
-          bridge,
-          answerMessageId ?? messageId ?? feishuMessageIds.at(-1),
-          renderReceipt({
-            action: '已答复',
-            label: receiptLabel,
-            echo: describeAnswer(parsed),
-            next: '任务继续执行，结束后推【完成】',
-          }),
-          relayKey('qa', `${requestId}:${question.id}`),
-        )
+        if (!cardUpdated) {
+          await replySafely(
+            bridge,
+            answerMessageId ?? messageId ?? feishuMessageIds.at(-1),
+            renderReceipt({
+              action: '已答复',
+              label: receiptLabel,
+              echo: describeAnswer(parsed),
+              next: '任务继续执行，结束后推【完成】',
+            }),
+            relayKey('qa', `${requestId}:${question.id}`),
+          )
+        }
         answers.push(parsed)
       }
     } catch (error) {
@@ -210,7 +244,7 @@ function timeoutValue(ms) {
  */
 function normalizeAnswer(value) {
   if (value !== null && typeof value === 'object') {
-    return { text: value.text, messageId: value.messageId }
+    return { text: value.text, messageId: value.messageId, card: value.card }
   }
   return { text: value, messageId: undefined }
 }

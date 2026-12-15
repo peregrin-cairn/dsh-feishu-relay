@@ -1,5 +1,6 @@
 import { relayKey } from './keys.js'
 import { renderApproval as renderApprovalCard, renderReceipt, sessionLabel } from './format.js'
+import { buildApprovalCard, buildResolvedCard } from './cards.js'
 
 /**
  * Web outcomes that end the relay's own handling: a human decided, or the request
@@ -121,7 +122,26 @@ export function createApprovalResponder({
       title: label,
       preview: `${req.toolName} ${args === undefined ? reasonEvidence : args}`,
     })
-    const sent = await safeSend(bridge, renderApproval(req, args, label, argsChars), relayKey('aa', requestId))
+    const fallbackText = renderApproval(req, args, label, argsChars)
+    const useCard = config?.interactiveCards !== false && typeof bridge.sendCard === 'function'
+    const actionBase = { action: 'approval', requestId }
+    const command = args === undefined || args === ''
+      ? `${req.toolName}（读不到参数，以下原因即为可用证据）`
+      : `${req.toolName} ${args}`
+    const cardJson = useCard
+      ? buildApprovalCard({ label, command, risk: req.reason, argsChars, actionBase })
+      : undefined
+    let sent
+    if (useCard) {
+      try {
+        sent = await bridge.sendCard(cardJson, relayKey('aa', requestId), { text: fallbackText })
+      } catch (error) {
+        logger?.warn?.(`approval card send failed: ${String(error)}`)
+        sent = await safeSend(bridge, fallbackText, relayKey('aa', requestId))
+      }
+    } else {
+      sent = await safeSend(bridge, fallbackText, relayKey('aa', requestId))
+    }
     if (sent === undefined) {
       notices?.complete(requestId, 'failed')
       throw new Error('dsh-feishu-relay could not deliver the approval request to Feishu')
@@ -141,6 +161,7 @@ export function createApprovalResponder({
     const feishuWait = waitForApproval({ requestId, sessionId, messageId, signal: waitAbort.signal })
     let decision
     let decisionMessageId
+    let decisionCard
     try {
       let outcome = await raceNative(feishuWait)
       if (outcome.kind === 'gone') {
@@ -151,6 +172,7 @@ export function createApprovalResponder({
         const settled = normalizeDecision(outcome.value)
         decision = settled.decision
         decisionMessageId = settled.messageId
+        decisionCard = settled.card
       } else if (SETTLED_DECISIONS.has(outcome.value)) {
         // A human decided on the web, or the request was withdrawn; retire the phone
         // card so nobody answers twice.
@@ -174,6 +196,7 @@ export function createApprovalResponder({
         const settled = normalizeDecision(await feishuWait)
         decision = settled.decision
         decisionMessageId = settled.messageId
+        decisionCard = settled.card
       }
     } finally {
       waitAbort.abort()
@@ -185,17 +208,29 @@ export function createApprovalResponder({
       notices?.complete(requestId, 'done')
       // Confirm receipt: a silent approval leaves the person unsure whether the
       // tool is now running or their reply was lost.
-      await replySafely(
-        bridge,
-        decisionMessageId ?? messageId,
-        renderReceipt({
-          action: '已答复',
-          label,
-          echo: decision === 'approve' ? '批准本次调用（仅这一次）' : '拒绝本次调用',
-          next: decision === 'approve' ? '继续执行该命令' : '命令不会执行',
-        }),
-        relayKey('ac', `${requestId}:${decision}`),
-      )
+      const resultText = decision === 'approve' ? '已批准本次调用（仅这一次）' : '已拒绝本次调用'
+      let cardUpdated = false
+      if (decisionCard?.token !== undefined && cardJson !== undefined && typeof bridge.updateCard === 'function') {
+        try {
+          await bridge.updateCard(decisionCard.token, buildResolvedCard(cardJson, resultText))
+          cardUpdated = true
+        } catch (error) {
+          logger?.warn?.(`card update failed: ${String(error)}`)
+        }
+      }
+      if (!cardUpdated) {
+        await replySafely(
+          bridge,
+          decisionMessageId ?? messageId,
+          renderReceipt({
+            action: '已答复',
+            label,
+            echo: resultText,
+            next: decision === 'approve' ? '继续执行该命令' : '命令不会执行',
+          }),
+          relayKey('ac', `${requestId}:${decision}`),
+        )
+      }
       return decision === 'approve' ? 'allowed-once' : 'rejected'
     }
     if (req.signal?.aborted) {
@@ -237,7 +272,7 @@ async function safeSend(bridge, text, key) {
  */
 function normalizeDecision(value) {
   if (value !== null && typeof value === 'object') {
-    return { decision: value.decision, messageId: value.messageId }
+    return { decision: value.decision, messageId: value.messageId, card: value.card }
   }
   return { decision: value, messageId: undefined }
 }

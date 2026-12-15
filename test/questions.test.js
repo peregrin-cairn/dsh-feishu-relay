@@ -158,3 +158,48 @@ test('提问在等待前已取消时立即结束，不进入永久等待', async
   assert.equal(result.kind, 'rejected', result)
   assert.equal(waitCalls, 0)
 })
+
+test('单选提问通过 sendCard 发送交互卡，按钮回答后更新卡片且不再发文本回执', async () => {
+  const sent = []
+  const replies = []
+  const updated = []
+  const bridge = {
+    sendCard: async (card) => { sent.push(card); return { data: { message_id: 'om_card' } } },
+    send: async (text) => { sent.push(text); return { data: { message_id: 'om_text' } } },
+    reply: async (mid, text) => { replies.push({ mid, text }); return {} },
+    updateCard: async (token, card) => { updated.push({ token, card }); return {} },
+  }
+  const responder = createQuestionResponder({
+    shouldHandle: () => true, bridge, state: store(), config: { interactiveCards: true },
+    waitForAnswer: async () => ({ text: '1', messageId: undefined, card: { token: 'tok_1', messageId: 'om_card' } }),
+  })
+  await responder({
+    agent: { session: { id: 's1' } },
+    questions: [{ id: 'q', question: '选一个', options: [{ label: '甲' }, { label: '乙' }] }],
+  }, async () => {})
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].schema, '2.0')
+  assert.equal(updated.length, 1)
+  assert.equal(updated[0].token, 'tok_1')
+  assert.equal(replies.length, 0)
+})
+
+test('关闭 interactiveCards 或多选时仍发纯文本提问卡', async () => {
+  for (const config of [{ interactiveCards: false }, { interactiveCards: true }]) {
+    const sent = []
+    const bridge = {
+      sendCard: async (card) => { sent.push(card); return { data: { message_id: 'om_card' } } },
+      send: async (text) => { sent.push(text); return { data: { message_id: 'om_text' } } },
+    }
+    const responder = createQuestionResponder({
+      shouldHandle: () => true, bridge, state: store(), config,
+      waitForAnswer: async () => '1',
+    })
+    const multi = config.interactiveCards === true
+    await responder({
+      agent: { session: { id: 's1' } },
+      questions: [{ id: 'q', options: [{ label: '甲' }, { label: '乙' }], multiSelect: multi }],
+    }, async () => {})
+    assert.equal(typeof sent[0], 'string')
+  }
+})

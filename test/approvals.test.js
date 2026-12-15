@@ -207,3 +207,25 @@ test('参数不可读时即使白名单只匹配工具名也不放行', async ()
   assert.equal(out, 'rejected')
   assert.ok(sent.every(text => !text.includes('1 批准')))
 })
+
+test('审批卡按钮回答后更新卡片，更新失败回退文本回执', async () => {
+  const sentCards = []
+  const updated = []
+  const replies = []
+  const bridge = {
+    sendCard: async (card) => { sentCards.push(card); return { data: { message_id: 'om_card' } } },
+    updateCard: async (token, card) => { updated.push({ token, card }); throw new Error('token expired') },
+    reply: async (mid, text) => { replies.push({ mid, text }); return {} },
+    send: async () => ({ data: { message_id: 'om_x' } }),
+  }
+  const responder = createApprovalResponder({
+    shouldHandle: () => true, bridge, state: store(), config: { interactiveCards: true },
+    lookupArgs: async () => '{"command":"ls"}',
+    waitForApproval: async () => ({ decision: 'approve', messageId: undefined, card: { token: 'tok_1', messageId: 'om_card' } }),
+  })
+  assert.equal(await responder({ agent, toolName: 'pwsh', callId: 'c1', reason: '查看' }, async () => 'x'), 'allowed-once')
+  assert.equal(sentCards.length, 1)
+  assert.equal(sentCards[0].schema, '2.0')
+  assert.equal(updated.length, 1)
+  assert.equal(replies.length, 1)
+})

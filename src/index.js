@@ -22,6 +22,7 @@ import { createFileLogger } from './file-logger.js'
 import { createLlmSummary } from './llm-summary.js'
 import { createDeliverables } from './deliverables.js'
 import { createTurnReporter } from './turn-reporter.js'
+import { createCardActionHandler } from './card-actions.js'
 
 /** Where `@deepseek-ai/dsh-feishu` may have installed lark-cli, most specific first. */
 function cliAnchors(ctx) {
@@ -144,6 +145,7 @@ export function apply(ctx, config = {}) {
   }
 
   let inbound
+  let cardActions
   const configuredCwd = typeof settings.cwd === 'string' ? settings.cwd.trim() : ''
   const workdir = configuredCwd === '' ? process.cwd() : configuredCwd
   // The owner is resolved after the CLI is reachable, and sends wait on it: a turn
@@ -159,6 +161,10 @@ export function apply(ctx, config = {}) {
     // the same thread without anyone configuring its id.
     onChatId: (chatId) => { void state.setChatId(chatId).catch(() => {}) },
     onEvent: (event) => {
+      if (event?.type === 'card.action.trigger') {
+        cardActions?.(event)
+        return
+      }
       if (settleWaiter(event)) return
       if (inbound !== undefined) {
         Promise.resolve(inbound(event, undefined)).catch((error) => {
@@ -173,6 +179,7 @@ export function apply(ctx, config = {}) {
     maxFiles: settings.attachMaxFiles,
     maxFileBytes: settings.attachMaxFileBytes,
   })
+  cardActions = createCardActionHandler({ waits, bridge, config: bridgeConfig, logger })
 
   function settleWaiter(event) {
     const content = String(event.content ?? '').trim()
@@ -222,9 +229,17 @@ export function apply(ctx, config = {}) {
      * about a summary the person cannot see there.
      */
     contextTail: (sessionId) => reader.contextTail(sessionId),
-    waitForAnswer: ({ requestId, feishuMessageIds, currentMessageId, signal }) => new Promise((resolve) => {
+    waitForAnswer: ({ requestId, feishuMessageIds, currentMessageId, questionId, optionCount, signal }) => new Promise((resolve) => {
       if (signal?.aborted === true) { resolve(undefined); return }
-      const waiter = { messageIds: [...feishuMessageIds], currentMessageId, allowUnquoted: true, resolve }
+      const waiter = {
+        kind: 'question',
+        questionId,
+        optionCount,
+        messageIds: [...feishuMessageIds],
+        currentMessageId,
+        allowUnquoted: true,
+        resolve,
+      }
       waits.set(requestId, waiter)
       signal?.addEventListener('abort', () => {
         if (waits.get(requestId) === waiter) { waits.delete(requestId); resolve(undefined) }
@@ -248,6 +263,7 @@ export function apply(ctx, config = {}) {
         resolve(value)
       }
       const waiter = {
+        kind: 'approval',
         messageIds: messageId === undefined ? [] : [messageId],
         allowUnquoted: false,
         resolve: (answer) => {
@@ -255,7 +271,8 @@ export function apply(ctx, config = {}) {
           const value = String(text ?? '').trim()
           const decision = value === '1' ? 'approve' : value === '2' ? 'reject' : undefined
           const answerMessageId = answer !== null && typeof answer === 'object' ? answer.messageId : undefined
-          finish(decision === undefined ? undefined : { decision, messageId: answerMessageId })
+          const card = answer !== null && typeof answer === 'object' ? answer.card : undefined
+          finish(decision === undefined ? undefined : { decision, messageId: answerMessageId, card })
         },
       }
       waits.set(requestId, waiter)
