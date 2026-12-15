@@ -7,6 +7,9 @@ relay.lock
 # Dependencies
 node_modules/
 
+# Local git worktrees
+.worktrees/
+
 # Local configuration and secrets
 .env
 .env.*
