@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeSettings } from '../src/config.js'
+import { Config, normalizeSettings } from '../src/config.js'
 
 test('空配置补齐默认值', () => {
   const s = normalizeSettings({})
@@ -28,4 +28,13 @@ test('未知旧字段保留，死字段不在 schema 中', () => {
   assert.equal('summaryChars' in defaults, false)
   assert.equal('newSessionPreset' in defaults, false)
   assert.equal('attachExcerptChars' in defaults, false)
+})
+
+test('schema 声明的默认值与 normalizeSettings 完全一致', () => {
+  const defaults = normalizeSettings({})
+  for (const [key, node] of Object.entries(Config.dict)) {
+    if (node.type === 'string') assert.equal(defaults[key], '', key)
+    else if (node.type === 'array') assert.deepEqual(defaults[key], [], key)
+    else assert.deepEqual(defaults[key], node.meta.default, key)
+  }
 })

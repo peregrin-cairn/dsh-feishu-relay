@@ -29,7 +29,7 @@
 
 探测顺序：
 
-1. `larkCli` 显式填写 → 直接使用；不可执行时**报错退出**，让配置错误在启动时暴露
+1. `larkCli` 显式填写 → 直接使用；不可执行时打 warn 并保持 idle，让配置错误在日志里暴露
 2. 从当前 profile 的安装锚点解析 `@deepseek-ai/dsh-feishu` 包，再从它解析 `@larksuite/cli` 包，取包内 `bin/lark-cli[.exe]`（与官方飞书插件用的是同一个文件）
 3. 上面解析不到时，直接解析 `@larksuite/cli` 包（某些安装布局下它被提升到 profile 顶层）
 
@@ -65,7 +65,7 @@
 | `answerRetryCount` | number | `3` | 飞书回复解析不出选项时重问几次；用尽后整个提问按失败处理 |
 | `unknownArgsPolicy` | string | `reject` | 审批参数读不到、且模型给的原因又短于 16 字时：`reject` 直接自动拒绝（不做盲批）；`ask` 仍然把卡片推给你，由你判断 |
 | `safeCommands` | string[] | `[]` | **只读命令白名单**：正则字符串数组，匹配 `工具名 + 参数` 即直接放行，不推飞书。默认空表；单条模式超过 200 字符或正则非法会被忽略。命中会写日志 `approval auto-allowed by safeCommands` |
-| `backgroundChars` | number | `1200` | 提问卡附带的「背景」字数。`0` 关闭背景；超长时保留开头与结尾各一部分。**来源按优先级回落**：本轮助手回复 → 本轮工具结果（skill 脚本输出）→ 你上一条消息 |
+| `backgroundChars` | number | `200` | 提问卡附带的「背景」字数。`0` 关闭背景；超长时按句子边界保留结尾一段。**来源按优先级回落**：本轮助手回复 → 本轮工具结果（skill 脚本输出）→ 你上一条消息 |
 
 ## 四、通知
 
@@ -73,7 +73,7 @@
 |---|---|---|---|
 | `notifyOnTurnEnd` | boolean | `true` | 轮次结束时是否推送摘要。`false` 则不推任何轮次通知（仍推提问与审批） |
 | `notifyOnError` | boolean | `true` | 是否把报错并入轮次通知一起推。`false` 则报错信息完全丢弃 |
-| `summaryMode` | string | `auto` | `digest` 只用规则摘要；`auto` 长文本优先用宿主 LLM（失败/超时回退规则）；`off` 只报状态行 |
+| `summaryMode` | string | `auto` | `digest` 只用规则摘要；`auto` 优先用宿主 LLM（失败/超时回退规则）；`off` 只报状态行 |
 | `summaryMaxPoints` | number | `3` | 结束通知与日文档最多几条要点 |
 | `summaryPointChars` | number | `60` | 每条要点的最大字符数 |
 | `summaryMinCharsForLlm` | number | `0` | 正文超过多少字符才尝试 LLM 摘要；默认 `0` = 每轮都先试 LLM，失败/超时回退规则摘要 |
@@ -87,7 +87,7 @@
 
 > 通知只发给**值守会话**。未值守会话即使触发轮次结束也不推（除非它因 `bridgeUnwatched` 被接管，此时仍按值守语义处理）。
 >
-> `summaryChars` 已由上面的摘要与文档机制取代：旧值只是把原文截短，飞书里仍是满屏 Markdown。
+> 旧配置里的 `summaryChars`、`newSessionPreset`、`attachExcerptChars` 已移除：配置校验会保留这些未知字段但不生效。
 
 ## 五、附件与外发内容
 
@@ -95,11 +95,10 @@
 |---|---|---|---|
 | `attachFiles` | boolean | `true` | **总开关**。卡片里引用的工作区文件是否作为附件补发。设 `false` 则完全不外发文件 |
 | `attachMaxFiles` | number | `3` | 单条卡片最多附带几个文件。`0` 等于关闭（只发文字） |
-| `attachMaxFileBytes` | number | `2097152`（2MB） | 超过该大小的文件不附件，改为内联摘录。`0` 表示永不附件、只摘录 |
-| `attachExcerptChars` | number | `1500` | 内联摘录的字数。`0` 表示既不附件也不摘录 |
-| `approvalArgsChars` | number | `500` | 审批卡上显示多少字符的命令参数；下限 80。**超出部分在网页会话里看完整参数** |
+| `attachMaxFileBytes` | number | `2097152`（2MB） | 超过该大小的文件不附件（不做内联摘录）。`0` 表示永不附件 |
+| `approvalArgsChars` | number | `800` | 审批卡上显示多少字符的命令参数；下限 80。**超出部分在网页会话里看完整参数** |
 
-> 安全边界：外发文件限于 `cwd` 之内，用相对路径引用。附件随提问与审批消息发送；轮次结束通知只发文本。
+> 安全边界：外发文件限于 `cwd` 之内（符号链接按 realpath 校验，指向工作区外的不发送），用相对路径引用。附件随提问、审批消息以及轮次结束通知补发，均受 `attachFiles` / `attachMaxFiles` / `attachMaxFileBytes` 控制。
 
 ## 六、网页端状态条与浮层
 
@@ -110,7 +109,7 @@
 | `webToastMs` | number | `10000` | 提问/审批浮层停留时长；鼠标悬停或键盘聚焦时暂停 |
 | `identityCheckMs` | number | `60000` | 复查飞书登录态（登录用户与应用）的间隔。取值 10000–3600000；复查到变化就按上一节的表跟进 |
 
-后两项由后台随快照一起下发，改配置后**刷新页面**即可生效。
+`webPollMs` 与 `webToastMs` 由后台随快照一起下发，改配置后**刷新页面**即可生效。
 
 ## 七、存储与日志
 
@@ -151,8 +150,8 @@ approvalTimeoutMs: 1800000     # 30 分钟
 
 ```yaml
 webPollMs: 5000
-summaryChars: 3000
-attachExcerptChars: 0
+summaryMaxPoints: 1
+summaryPointChars: 30
 attachMaxFiles: 1
 ```
 
@@ -168,8 +167,8 @@ webPollMs: 1000
 ## 九、取值约定
 
 - **布尔**：只认 `true` / `false`，其他值按默认处理。
-- **0 的含义**：`questionTimeoutMs` / `fallbackDelayMs` / `attachMaxFiles` / `attachMaxFileBytes` / `attachExcerptChars` 设 `0` 都是"关闭该行为"，不是"立刻失败"。
-- **非法值**：非数字、负数会回落到默认值；`bridgeUnwatched` / `attachFiles` / `notifyOnTurnEnd` / `notifyOnError` 只有显式 `false` 才关闭。
+- **0 的含义**：`questionTimeoutMs` / `fallbackDelayMs` / `attachMaxFiles` / `attachMaxFileBytes` / `backgroundChars` / `docRollAfterSections` / `notifyDedupeMs` 设 `0` 都是"关闭该行为"（`notifyDedupeMs=0` 表示不抑制重复通知），不是"立刻失败"。
+- **非法值**：类型错误、越界或非法枚举会在配置校验时报错拒绝；旧配置里已移除的未知字段会保留但不生效。`bridgeUnwatched` / `attachFiles` / `notifyOnTurnEnd` / `notifyOnError` 只有显式 `false` 才关闭。
 - **`unknownArgsPolicy`** 只接受 `reject`（自动拒绝，默认）或 `ask`（仍然推送，由你人工判断）。
 
 ## 十、排错对照
