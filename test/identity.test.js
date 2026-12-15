@@ -9,7 +9,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSignInWatcher, describeIdentity, evaluateIdentity, parseAuthStatus } from '../src/identity.js'
+import { createIdentityGate, createSignInWatcher, describeIdentity, evaluateIdentity, parseAuthStatus } from '../src/identity.js'
 
 const STATUS = {
   appId: 'cli_x',
@@ -185,4 +185,28 @@ test('start is idempotent and stop clears the timer', () => {
   watcher.stop()
   watcher.stop()
   assert.equal(cleared, 1)
+})
+
+test('gate 初始等待、设置 owner 后 resolve，登出后立即 reject，重新登录后恢复', async () => {
+  const gate = createIdentityGate()
+  let settled
+  const pending = gate.wait().then((owner) => { settled = owner })
+  gate.setOwner(signedIn('ou_a'))
+  await pending
+  assert.equal(settled.openId, 'ou_a')
+  gate.setUnavailable('signed out')
+  await assert.rejects(() => gate.wait(), /signed out/)
+  gate.setOwner(signedIn('ou_b'))
+  assert.equal((await gate.wait()).openId, 'ou_b')
+})
+
+test('watcher 的 onChange 抛错不会让 tick reject', async () => {
+  const watcher = createSignInWatcher({
+    readOwner: async () => signedIn('ou_b'),
+    onChange: () => { throw new Error('boom') },
+    timers: { set: () => 1, clear: () => {} },
+  })
+  watcher.seed(signedIn('ou_a'))
+  const out = await watcher.tick()
+  assert.equal(out.kind, 'error')
 })

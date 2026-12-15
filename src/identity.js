@@ -100,11 +100,34 @@ export function describeIdentity({ openId, userName }) {
  * failed sign-in from turning into a silent queue.
  */
 export function createIdentityGate() {
-  let settle
-  const promise = new Promise((resolve, reject) => { settle = { resolve, reject } })
-  // A rejection is expected when sign-in is missing; nothing else awaits it yet.
-  promise.catch(() => {})
-  return { promise, settle }
+  let owner
+  let failure
+  const waiters = []
+  const flush = () => {
+    while (waiters.length > 0) {
+      const waiter = waiters.shift()
+      if (owner !== undefined) waiter.resolve(owner)
+      else waiter.reject(new Error(failure ?? 'identity unavailable'))
+    }
+  }
+  return {
+    wait() {
+      if (owner !== undefined) return Promise.resolve(owner)
+      if (failure !== undefined) return Promise.reject(new Error(failure))
+      return new Promise((resolve, reject) => waiters.push({ resolve, reject }))
+    },
+    setOwner(next) {
+      owner = next
+      failure = undefined
+      flush()
+    },
+    setUnavailable(reason) {
+      owner = undefined
+      failure = String(reason ?? 'identity unavailable')
+      flush()
+    },
+    get owner() { return owner },
+  }
 }
 
 /**
@@ -123,6 +146,7 @@ export function createSignInWatcher({
   readOwner,
   onChange,
   onLost,
+  onError,
   intervalMs = 60_000,
   timers = { set: (fn, ms) => setInterval(fn, ms), clear: (handle) => clearInterval(handle) },
 } = {}) {
@@ -136,16 +160,31 @@ export function createSignInWatcher({
    * @returns the applied change, or undefined.
    */
   async function tick() {
-    const next = await readOwner().catch((error) => ({ reason: String(error) }))
+    let next
+    try {
+      next = await readOwner()
+    } catch (error) {
+      next = { reason: String(error) }
+    }
     const change = evaluateIdentity({ previous: current, next })
     if (change === undefined) return undefined
     if (change.kind === 'signed-out') {
       current = undefined
-      onLost?.(change)
+      try {
+        onLost?.(change)
+      } catch (error) {
+        onError?.(error)
+        return { kind: 'error', error }
+      }
       return change
     }
     current = change.owner
-    onChange?.(change)
+    try {
+      onChange?.(change)
+    } catch (error) {
+      onError?.(error)
+      return { kind: 'error', error }
+    }
     return change
   }
 
@@ -158,7 +197,7 @@ export function createSignInWatcher({
     tick,
     start() {
       if (handle !== undefined) return
-      handle = timers.set(() => { void tick() }, Math.max(10_000, Number(intervalMs) || 60_000))
+      handle = timers.set(() => { void tick().catch(() => {}) }, Math.max(10_000, Number(intervalMs) || 60_000))
       // The timer must not keep the process alive.
       if (typeof handle?.unref === 'function') handle.unref()
     },
