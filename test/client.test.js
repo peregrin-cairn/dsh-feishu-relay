@@ -48,3 +48,10 @@ test('the client keeps server-provided poll/toast settings and guards polling', 
   assert.match(source, /AbortController/)
   assert.match(source, /if \(active !== null\) return active/)
 })
+
+test('client toggle forces a fresh poll and panel scroll does not close itself', () => {
+  assert.match(source, /refresh\(\{\s*force:\s*true\s*\}\)/)
+  assert.match(source, /closest\('\[data-dfr-panel\]'\)/)
+  assert.match(source, /actionError/)
+  assert.match(source, /data\.loaded/)
+})

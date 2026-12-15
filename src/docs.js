@@ -242,33 +242,6 @@ export function pickDocByTitle(results, title) {
   return { token: matches[0].token, url: matches[0].url }
 }
 
-/**
- * How many rounds a document already holds.
- *
- * When the plugin adopts a document it did not create in this process — the
- * normal case after a reload or a duplicate cleanup — the next section must
- * continue the numbering instead of restarting at 1.
- */
-export function countRounds(markdown) {
-  // A fenced snippet may quote the heading it is describing ("## 第 1 轮"); those
-  // lines are code, not sections, and counting them would jump the numbering.
-  let fence
-  let max = 0
-  for (const line of String(markdown ?? '').split('\n')) {
-    const marker = fenceMarker(line)
-    if (fence === undefined && marker !== undefined) { fence = marker; continue }
-    if (fence !== undefined) {
-      if (isFenceClose(fence, marker)) fence = undefined
-      continue
-    }
-    const heading = line.match(/^## 第 (\d+) 轮/)
-    if (heading === null) continue
-    const value = Number(heading[1])
-    if (Number.isFinite(value)) max = Math.max(max, value)
-  }
-  return max
-}
-
 function deepFind(value, key, depth = 0) {
   if (depth > 4 || value === null || typeof value !== 'object') return undefined
   if (typeof value[key] === 'string' && value[key] !== '') return value[key]

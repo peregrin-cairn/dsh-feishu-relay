@@ -5,8 +5,8 @@ import { relayKey } from './keys.js'
  * Follows up every outgoing card with the content it references.
  *
  * A card that says "先读 docs/…md 再决定" is useless on a phone: the path is not
- * tappable. Files this workspace can reach are attached; anything too large (or
- * out of reach) is quoted inline instead.
+ * tappable. Files this workspace can reach and send are attached; anything too
+ * large or out of reach is simply skipped.
  */
 export function withContent(bridge, {
   cwd,

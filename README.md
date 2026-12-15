@@ -205,11 +205,11 @@ node scripts/reload-and-verify.mjs --dry-run
 | 其他会话等待 | 别的值守会话有待回复时追加 `· 2 个会话也在等回复` |
 | 右下浮层 | 仅在**提问**与**审批**发出时弹一次，10 秒自动消失（悬停或聚焦时暂停），可点 × 关闭；**审批**浮层点击正文会把 `1` 复制到剪贴板并给出成功/失败提示，提问浮层只提示回复选项序号；轮次通知只更新状态条 |
 
-数据来自只读路由 `GET /dsh-feishu-relay/notices`（`auth: required` + owner 断言 + `no-store`），网页每 2 秒轮询一次，页面隐藏时暂停。快照只存在于页面内存，不写 localStorage/URL。
+数据来自只读路由 `GET /dsh-feishu-relay/notices`（`auth: required` + owner 断言 + `no-store`），网页默认每 2 秒轮询一次（`webPollMs` 可配），页面隐藏时暂停。快照只存在于页面内存，不写 localStorage/URL。
 
 开关走 `POST /dsh-feishu-relay/watch`（同样 `auth: required` + owner 断言 + `no-store`，body `{sessionId, watched}`，4KB 上限，只接受 POST），与 `/relay on|off` 写的是同一份 `state.json`。
 
-状态圆环的填充取 `--dsw-alias-state-{idle,success,warn,error}-primary`（未值守为 `transparent`，即空心环），描边固定取 `--dsw-alias-label-tertiary`，并显式写 `corner-shape: round` 抵消主题的 superellipse 平滑；图标用 SVG，与主题颜色变量联动。
+状态圆环的填充取 `--dsw-alias-state-{idle,success,warn,error}-primary`（未值守为 `transparent`，即空心环），描边固定取 `--dsw-alias-label-tertiary`，并显式写 `corner-shape: round` 抵消主题的 superellipse 平滑；圆点由 CSS 元素绘制，与主题颜色变量联动。
 
 同一页面只为一个请求弹一次浮层：已提示过的 id 记在页内集合里，宿主插件重载后版本号归零时自动重新对齐。
 

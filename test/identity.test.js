@@ -210,3 +210,23 @@ test('watcher 的 onChange 抛错不会让 tick reject', async () => {
   const out = await watcher.tick()
   assert.equal(out.kind, 'error')
 })
+
+test('watcher 回调抛错后回滚状态，下一次 tick 会重试同一变更', async () => {
+  const readings = [signedIn('ou_b'), signedIn('ou_b')]
+  let index = 0
+  let calls = 0
+  const watcher = createSignInWatcher({
+    readOwner: async () => readings[Math.min(index++, readings.length - 1)],
+    onChange: () => {
+      calls += 1
+      if (calls === 1) throw new Error('boom')
+    },
+    timers: { set: () => 1, clear: () => {} },
+  })
+  watcher.seed(signedIn('ou_a'))
+  assert.equal((await watcher.tick()).kind, 'error')
+  const second = await watcher.tick()
+  assert.equal(second.kind, 'account')
+  assert.equal(calls, 2)
+  assert.equal(watcher.current.openId, 'ou_b')
+})

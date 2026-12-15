@@ -204,7 +204,7 @@ function clockOf(ms) {
  * Saying only "already handled" leaves them stuck: they cannot see which card is
  * actually waiting, so they answer the wrong one again.
  */
-export function renderStaleMenuReply({ request, text, how, stillOpen = [], now = Date.now(), label }) {
+export function renderStaleMenuReply({ request, text, how, stillOpen = [], label }) {
   const kind = request?.kind === 'approval' ? '审批' : '提问'
   const sameSession = stillOpen.filter(item => item.sessionId === String(request?.sessionId ?? ''))
   const others = stillOpen.filter(item => item.sessionId !== String(request?.sessionId ?? ''))
@@ -214,7 +214,6 @@ export function renderStaleMenuReply({ request, text, how, stillOpen = [], now =
     : others.length > 0
       ? `这个会话已经没有待回复，其他会话还有 ${others.length} 条在等（发 /relay sessions 查看）`
       : '当前没有待回复的请求；要下发指令请直接发消息'
-  void now
   return renderReceipt({
     action: '未生效',
     label: label ?? sessionLabel({ sessionId: request?.sessionId }),

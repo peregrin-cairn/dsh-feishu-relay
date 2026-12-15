@@ -1,6 +1,5 @@
 import { findWorkspaceFiles } from './attachments.js'
 import { dropNarration, tailClamp } from './format.js'
-import { relayKey } from './keys.js'
 
 const CACHE_TTL_MS = 300
 
@@ -24,7 +23,6 @@ export function createSessionReader({
   workdir,
   config = {},
   logger,
-  bridge,
   signal = () => new AbortController().signal,
 }) {
   const cache = new Map()
@@ -153,32 +151,19 @@ export function createSessionReader({
     }
   }
 
-  async function deliverables(sessionId, key) {
-    if (config.attachFiles === false) return
-    const events = await readEvents(sessionId, 40)
-    const lastUser = events.findLastIndex(event => event.type === 'user/message')
-    const argsText = events
-      .slice(lastUser + 1)
-      .filter(event => event.type === 'tool/call')
-      .map(event => String(event.data?.arguments ?? ''))
-      .join('\n')
-    if (argsText === '') return
-    const configuredLimit = Number(config.attachMaxFiles)
-    const limit = Number.isFinite(configuredLimit) ? Math.max(0, Math.min(20, configuredLimit)) : 3
-    if (limit === 0) return
-    const configuredBytes = Number(config.attachMaxFileBytes)
-    const maxFileBytes = Number.isFinite(configuredBytes) ? Math.max(0, configuredBytes) : 2 * 1024 * 1024
-    const files = findWorkspaceFiles(argsText, workdir, { maxFiles: limit, maxFileBytes })
-      .filter(file => file.attached)
-    for (const file of files) {
-      try {
-        await bridge.sendFile(file.relative, relayKey('dl', `${key}:${file.relative}`))
-        logger?.info?.(`deliverable sent: ${file.relative}`)
-      } catch (error) {
-        logger?.warn?.(`deliverable ${file.relative} failed: ${String(error)}`)
-      }
+  async function readDeliverableArgs(sessionId) {
+    try {
+      const events = await readEvents(sessionId, 40)
+      const lastUser = events.findLastIndex(event => event.type === 'user/message')
+      return events
+        .slice(lastUser + 1)
+        .filter(event => event.type === 'tool/call')
+        .map(event => String(event.data?.arguments ?? ''))
+        .join('\n')
+    } catch {
+      return ''
     }
   }
 
-  return { readEvents, readTurn, contextTail, lookupArgs, progressOf, deliverables }
+  return { readTurn, contextTail, lookupArgs, progressOf, readDeliverableArgs }
 }

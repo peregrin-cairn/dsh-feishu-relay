@@ -38,7 +38,9 @@ export function createDocPublisher({ state, bridge, config, logger }) {
     try {
       const response = await bridge.runCli(buildSearchArgs({ title }))
       const found = pickDocByTitle(response?.data?.results, title)
-      if (found === undefined) return undefined
+      // `null` means the search ran and found nothing; `undefined` means the search
+      // itself failed and must not be mistaken for "no document exists".
+      if (found === undefined) return null
       return { date: localDate(), token: found.token, url: found.url }
     } catch (error) {
       logger?.warn?.(`document lookup failed: ${String(error)}`)
@@ -80,49 +82,59 @@ export function createDocPublisher({ state, bridge, config, logger }) {
         : record !== undefined && !roll && typeof record.token === 'string' && record.token !== ''
       const section = build(perDay ? localClock() : localStamp())
 
-      let cached = reusableRecord
-        ? record
-        : (await findDocByTitle(title)) ?? (perDay ? docCache.get(id) : undefined)
-      let published = await publishOne({
-        title,
-        section,
-        docToken: cached?.token,
-        docUrl: cached?.url,
-        folderToken: settings.docFolderToken,
-        id,
-      })
-      if (published !== undefined && published.appended === false && cached?.token !== undefined) {
-        // The stored token no longer accepts writes. Recover once through the title
-        // lookup, and if no canonical document exists any more, create a fresh one.
-        logger?.warn?.(`cached document for ${id} rejected the write; resolving again`)
+      const cachedDaily = () => {
+        if (!perDay) return undefined
+        const cachedDay = docCache.get(id)
+        return cachedDay?.date === date ? cachedDay : undefined
+      }
+      let cached
+      if (reusableRecord) {
+        cached = record
+      } else {
         const found = await findDocByTitle(title)
-        if (found !== undefined && found.token !== cached.token) {
-          cached = found
-          published = await publishOne({
-            title,
-            section,
-            docToken: found.token,
-            docUrl: found.url,
-            folderToken: settings.docFolderToken,
-            id,
-          })
-        } else if (found === undefined) {
-          cached = undefined
-          published = await publishOne({
-            title,
-            section,
-            docToken: undefined,
-            docUrl: undefined,
-            folderToken: settings.docFolderToken,
-            id,
-          })
+        if (found === undefined) {
+          cached = cachedDaily()
+          if (cached === undefined) {
+            logger?.warn?.(`document lookup unavailable for ${id}; notification goes out without a link`)
+            return undefined
+          }
+        } else {
+          cached = found ?? cachedDaily()
         }
       }
-      if (published === undefined) {
+      const write = async (target) => {
+        const published = await publishOne({
+          title,
+          section,
+          docToken: target?.token,
+          docUrl: target?.url,
+          folderToken: settings.docFolderToken,
+          id,
+        })
+        return { published, target }
+      }
+      let result = await write(cached)
+      const retryNeeded = result.published !== undefined
+        && result.published.appended === false
+        && result.target?.token !== undefined
+      if (retryNeeded) {
+        // The stored token may be stale or the write transient. Recover once through
+        // the title lookup: retry the same document, switch to the canonical result,
+        // or create a fresh one only when the search proved none exists.
+        logger?.warn?.(`cached document for ${id} rejected the write; resolving again`)
+        const searched = await findDocByTitle(title)
+        if (searched === undefined) result = await write(result.target)
+        else if (searched === null) result = await write(undefined)
+        else result = await write(searched)
+      }
+      const published = result.published
+      const writeFailed = published === undefined
+        || (result.target?.token !== undefined && published.appended === false)
+      if (writeFailed) {
         logger?.warn?.(`document unavailable for ${id}; notification goes out without a link`)
         return undefined
       }
-      const matchedRecord = cached?.token === published.token ? record : undefined
+      const matchedRecord = record !== undefined && record.token === published.token ? record : undefined
       const sections = (matchedRecord !== undefined ? Number(matchedRecord.sections ?? 0) : 0) + 1
       const saved = { date, part, sections, token: published.token, url: published.url }
       if (perDay) docCache.set(id, saved)

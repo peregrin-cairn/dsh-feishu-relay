@@ -57,6 +57,8 @@ window.__ModuleLoader__.load({
       toastCopyFailed: '复制失败，请手动输入 1',
       toastCopy: '点击复制 1',
       close: '关闭',
+      loading: '正在加载飞书状态…',
+      actionFailed: '操作失败：{error}',
     }
     const en = {
       idle: 'Not watched',
@@ -90,11 +92,13 @@ window.__ModuleLoader__.load({
       toastCopyFailed: 'Copy failed — type 1 yourself',
       toastCopy: 'Click to copy 1',
       close: 'Close',
+      loading: 'Loading Feishu status…',
+      actionFailed: 'Action failed: {error}',
     }
 
     /** One poller for the whole page; both slot entries read this store. */
     function createStore() {
-      let data = { rev: 0, notices: [], watching: [] }
+      let data = { rev: 0, notices: [], watching: [], loaded: false }
       // Rev watermark of the last poll this page has already accounted for, and
       // the ids it has already toasted. Both survive a dismissal, so closing a
       // toast (or its auto-dismiss) never makes the same request pop again.
@@ -103,6 +107,8 @@ window.__ModuleLoader__.load({
       let failures = 0
       let failingSince = 0
       let active = null
+      let actionError = null
+      let lastTrigger = null
       let disposed = false
       const toasts = []
       const listeners = new Set()
@@ -114,10 +120,11 @@ window.__ModuleLoader__.load({
       const emit = () => { for (const listener of [...listeners]) listener() }
 
       function get() {
-        return { data, failures, failingSince, panel, toasts: toasts.map(item => ({ ...item })) }
+        return { data, failures, failingSince, panel, actionError, toasts: toasts.map(item => ({ ...item })) }
       }
 
-      function openPanel(sessionId, rect) {
+      function openPanel(sessionId, rect, trigger) {
+        lastTrigger = trigger ?? null
         const viewportWidth = typeof window === 'undefined' ? 0 : window.innerWidth
         const viewportHeight = typeof window === 'undefined' ? 0 : window.innerHeight
         panel = {
@@ -134,20 +141,29 @@ window.__ModuleLoader__.load({
       function closePanel() {
         if (!panel.open) return
         panel = { ...panel, open: false }
+        const trigger = lastTrigger
+        lastTrigger = null
         emit()
+        if (trigger !== null && trigger !== undefined && typeof trigger.focus === 'function') trigger.focus()
       }
 
       /** Switch this session's relay on or off; the next poll reconciles state. */
       async function setWatched(sessionId, watched) {
+        let failure
         try {
-          await fetch(WATCH_ROUTE, {
+          const response = await fetch(WATCH_ROUTE, {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ sessionId, watched }),
           })
-        } catch { /* offline: the poll keeps showing the server's truth */ }
-        await refresh()
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error)
+        }
+        actionError = failure ?? null
+        await refresh({ force: true })
+        emit()
       }
 
       function subscribe(listener) {
@@ -155,12 +171,17 @@ window.__ModuleLoader__.load({
         return () => { listeners.delete(listener) }
       }
 
-      async function refresh() {
+      async function refresh(options = {}) {
         if (disposed) return
-        if (active !== null) return active
-        active = (async () => {
-          const controller = new AbortController()
-          const timeout = setTimeout(() => controller.abort(), 10000)
+        if (active !== null) {
+          if (!options.force) return active
+          try { await active } catch { /* previous request failed; start a fresh one */ }
+          if (disposed) return
+          if (active !== null) return active
+        }
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 10000)
+        const task = (async () => {
           try {
             const response = await fetch(ROUTE, {
               credentials: 'same-origin',
@@ -178,6 +199,7 @@ window.__ModuleLoader__.load({
               approvalTimeoutMs: Number(body?.approvalTimeoutMs) > 0 ? Number(body.approvalTimeoutMs) : 600000,
               webPollMs: Number(body?.webPollMs) > 0 ? Number(body.webPollMs) : POLL_MS,
               webToastMs: Number(body?.webToastMs) > 0 ? Number(body.webToastMs) : TOAST_MS,
+              loaded: true,
             }
             failures = 0
             failingSince = 0
@@ -215,11 +237,9 @@ window.__ModuleLoader__.load({
             clearTimeout(timeout)
           }
         })()
-        try {
-          await active
-        } finally {
-          active = null
-        }
+        const tracked = task.finally(() => { if (active === tracked) active = null })
+        active = tracked
+        return tracked
       }
 
       function dismiss(id) {
@@ -269,13 +289,17 @@ window.__ModuleLoader__.load({
     }
 
     /** Recent Feishu traffic for the pill, opened by clicking its text. */
-    function FeishuPanel({ items, t, anchor }) {
+    function FeishuPanel({ items, t, anchor, onClose }) {
       const truncated = items.length > PANEL_ROWS
       const rows = items.slice(truncated ? -PANEL_ROWS : 0).reverse()
       // Newest first, and only the newest are dropped: reading older traffic must
       // not depend on how much of it arrived today.
       const scroller = React.useRef(null)
       const fromEnd = React.useRef(0)
+      React.useEffect(() => {
+        const node = scroller.current
+        if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus()
+      }, [])
       React.useLayoutEffect(() => {
         const node = scroller.current
         if (node === null || node === undefined) return
@@ -286,6 +310,8 @@ window.__ModuleLoader__.load({
       return h('div', {
         role: 'dialog',
         'aria-label': t('panelTitle'),
+        id: 'dsh-feishu-relay-panel',
+        tabIndex: -1,
         className: 'dfr-panel',
         ref: scroller,
         onScroll: (event) => {
@@ -296,7 +322,10 @@ window.__ModuleLoader__.load({
       },
         h('div', { className: 'dfr-title' },
           h('span', null, t('panelTitle')),
-          h('span', { className: 'dfr-value' }, truncated ? `${rows.length}/${items.length}` : String(rows.length)),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } },
+            h('span', { className: 'dfr-value' }, truncated ? `${rows.length}/${items.length}` : String(rows.length)),
+            h('button', { type: 'button', className: 'dfr-close', 'aria-label': t('close'), onClick: onClose }, '×'),
+          ),
         ),
         h('div', { className: 'dfr-rule' }),
         rows.length === 0
@@ -326,26 +355,33 @@ window.__ModuleLoader__.load({
         }
         const onKeyDown = (event) => { if (event.key === 'Escape') store.closePanel() }
         const onViewport = () => store.closePanel()
+        const onScroll = (event) => {
+          const node = event.target instanceof Element
+            ? event.target.closest('[data-dfr-panel]')
+            : null
+          if (node !== null) return
+          store.closePanel()
+        }
         document.addEventListener('pointerdown', onPointerDown)
         document.addEventListener('keydown', onKeyDown)
         window.addEventListener('resize', onViewport)
-        window.addEventListener('scroll', onViewport, true)
+        window.addEventListener('scroll', onScroll, true)
         return () => {
           document.removeEventListener('pointerdown', onPointerDown)
           document.removeEventListener('keydown', onKeyDown)
           window.removeEventListener('resize', onViewport)
-          window.removeEventListener('scroll', onViewport, true)
+          window.removeEventListener('scroll', onScroll, true)
         }
       }, [panel.open, store])
 
       if (!panel.open) return null
       const items = data.notices.filter(item => item.sessionId === panel.sessionId)
       return h('div', { 'data-dfr-panel': '', style: { pointerEvents: 'auto' } },
-        h(FeishuPanel, { items, t, anchor: panel.anchor }))
+        h(FeishuPanel, { items, t, anchor: panel.anchor, onClose: store.closePanel }))
     }
 
     function StatusPill({ sessionId, store, t }) {
-      const { data, failures, failingSince, panel } = useStore(store)
+      const { data, failures, failingSince, panel, actionError } = useStore(store)
       const triggerRef = React.useRef(null)
       const [, tick] = React.useState(0)
       const open = panel.open && panel.sessionId === sessionId
@@ -373,6 +409,9 @@ window.__ModuleLoader__.load({
       if (failures >= OFFLINE_AFTER) {
         tone = 'offline'
         main = t('offline', { time: clockOf(failingSince || Date.now()) })
+      } else if (data.loaded !== true) {
+        tone = 'idle'
+        main = t('loading')
       } else if (channelDown) {
         tone = 'offline'
         main = t('channelDown', { time: clockOf(Date.now()) })
@@ -395,14 +434,16 @@ window.__ModuleLoader__.load({
         main = t('bridge')
         if (last !== undefined) secondary = t('lastSent', { time: clockOf(last.at), kind: kindLabel(t, last.kind) })
       }
-      if (elsewhere.length > 0) {
+      if (actionError !== null && actionError !== undefined) {
+        secondary = t('actionFailed', { error: actionError })
+      } else if (elsewhere.length > 0) {
         secondary = `${t('othersWaiting', { count: elsewhere.length })}${secondary === undefined ? '' : ` · ${secondary}`}`
       }
 
       const togglePanel = () => {
         if (open) { store.closePanel(); return }
         const rect = triggerRef.current?.getBoundingClientRect()
-        if (rect !== undefined) store.openPanel(sessionId, rect)
+        if (rect !== undefined) store.openPanel(sessionId, rect, triggerRef.current)
       }
 
       return h('div', {
@@ -443,6 +484,7 @@ window.__ModuleLoader__.load({
           title: t('panelTitle'),
           'aria-label': t('panelTitle'),
           'aria-expanded': open,
+          'aria-controls': 'dsh-feishu-relay-panel',
           onClick: togglePanel,
         },
           // The label is the live text; the ticking clock stays out of the live
@@ -494,6 +536,10 @@ window.__ModuleLoader__.load({
 
       return h('div', {
         role: 'alert',
+        onMouseEnter: () => setPaused(true),
+        onMouseLeave: () => setPaused(false),
+        onFocus: () => setPaused(true),
+        onBlur: () => setPaused(false),
         style: {
           pointerEvents: 'auto',
           maxWidth: 'min(340px, calc(100vw - 48px))',
@@ -518,10 +564,6 @@ window.__ModuleLoader__.load({
             if (!canCopy) return
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void copy() }
           },
-          onMouseEnter: () => setPaused(true),
-          onMouseLeave: () => setPaused(false),
-          onFocus: () => setPaused(true),
-          onBlur: () => setPaused(false),
           style: { flex: 1, minWidth: 0, cursor: canCopy ? 'pointer' : 'default' },
         },
           h('div', { style: { fontWeight: 600, marginBottom: 2 } }, t('toastIntro')),
@@ -531,18 +573,9 @@ window.__ModuleLoader__.load({
         ),
         h('button', {
           type: 'button',
+          className: 'dfr-close',
           'aria-label': t('close'),
           onClick: () => store.dismiss(item.id),
-          style: {
-            background: 'none',
-            border: 'none',
-            color: 'inherit',
-            opacity: 0.6,
-            cursor: 'pointer',
-            fontSize: 16,
-            lineHeight: 1,
-            padding: 0,
-          },
         }, '×'),
       )
     }
@@ -554,8 +587,8 @@ window.__ModuleLoader__.load({
       return h('div', {
         style: {
           position: 'fixed',
-          right: 24,
-          bottom: 96,
+          right: 'calc(24px + env(safe-area-inset-right, 0px))',
+          bottom: 'calc(96px + env(safe-area-inset-bottom, 0px))',
           zIndex: 60,
           display: 'flex',
           flexDirection: 'column',
@@ -619,8 +652,21 @@ window.__ModuleLoader__.load({
               overflow-x: hidden; overflow-y: auto;
             }
             .dfr-title {
-              display: flex; justify-content: space-between; gap: 16px;
+              display: flex; justify-content: space-between; align-items: center; gap: 16px;
               margin-bottom: 8px; color: var(--dsw-alias-label-primary); font-weight: 500;
+            }
+            .dfr-panel:focus { outline: none; }
+            .dfr-close {
+              display: inline-flex; align-items: center; justify-content: center;
+              min-width: 32px; min-height: 32px; padding: 4px; border: 0;
+              border-radius: var(--dsw-radius-sm); background: transparent;
+              color: inherit; opacity: 0.6; cursor: pointer; font-size: 18px; line-height: 1;
+            }
+            .dfr-close:hover { opacity: 1; background: var(--dsw-alias-interactive-bg-hover); }
+            @media (pointer: coarse) {
+              .dfr-pill { min-height: 44px; }
+              .dfr-ring { min-width: 44px; min-height: 44px; justify-content: center; }
+              .dfr-close { min-width: 44px; min-height: 44px; }
             }
             .dfr-value { font-variant-numeric: tabular-nums; }
             .dfr-rule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }

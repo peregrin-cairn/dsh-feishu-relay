@@ -1,5 +1,5 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 const FILE_PATTERN = /`([^`\s]+)`|(?:^|[\s(（])([\w./-]+\.(?:md|txt|json|ya?ml|js|mjs|cjs|ts|tsx|jsx|css|html|py|go|rs|java|sh|sql|toml|ini))(?=[\s)）,，。:：]|$)/g
 const MAX_FILES = 3
@@ -10,7 +10,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024
  *
  * Only files inside `cwd` are eligible: the Feishu CLI takes a path relative to
  * its own working directory, so an absolute path or a `..` segment would reach
- * outside the workspace. Everything else falls back to an inline excerpt.
+ * outside the workspace. Everything else is skipped.
  */
 export function findWorkspaceFiles(text, cwd, { maxFiles = MAX_FILES, maxFileBytes = MAX_FILE_BYTES } = {}) {
   const found = []
@@ -39,11 +39,13 @@ export function findWorkspaceFiles(text, cwd, { maxFiles = MAX_FILES, maxFileByt
       const realFile = realpathSync(absolute)
       const insideReal = relative(realRoot, realFile)
       if (insideReal === '' || insideReal.startsWith('..') || isAbsolute(insideReal)) continue
+      size = statSync(realFile).size
+      // Send the canonical path relative to the real workspace root, not the raw
+      // mention, so a symlink swapped in after validation is not followed by lark-cli.
+      const canonicalRelative = relative(realRoot, realFile).split(sep).join('/')
+      found.push({ absolute: realFile, relative: canonicalRelative, size, attached: byteLimit > 0 && size <= byteLimit })
+      if (found.length >= fileLimit) break
     } catch { continue }
-    // Keep the caller's separator style: the Feishu CLI resolves this string
-    // against its own cwd and both separators work there.
-    found.push({ absolute, relative: raw, size, attached: byteLimit > 0 && size <= byteLimit })
-    if (found.length >= fileLimit) break
   }
   return found
 }

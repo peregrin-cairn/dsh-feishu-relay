@@ -112,6 +112,17 @@ test('通知被跳过时错误不会挂到下一轮', async () => {
   assert.deepEqual(errors, [undefined])
 })
 
+test('通知 compose 收到调用方传入的轮次元数据', async () => {
+  let seen
+  const n = createNotifier({
+    ...base,
+    bridge: { send: async () => ({}) },
+    compose: async (_sessionId, _error, meta) => { seen = meta; return '【完成】x' },
+  })
+  await n.handleStatus('s1', false, { startedAt: 123 })
+  assert.deepEqual(seen, { startedAt: 123 })
+})
+
 test('去重窗口内不重复发', async () => {
   const sent = []
   let clock = 1_000_000

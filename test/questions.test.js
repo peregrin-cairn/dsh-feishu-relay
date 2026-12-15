@@ -135,3 +135,26 @@ test('native gone 时继续等飞书而不是立即失败', async () => {
   const out = await responder({ agent: { session: { id: 's1' } }, questions: [{ id: 'q', options: [{ label: '甲' }] }] }, async () => 'x')
   assert.deepEqual(out, { answers: [{ id: 'q', selected: ['甲'] }] })
 })
+
+test('提问在等待前已取消时立即结束，不进入永久等待', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  let waitCalls = 0
+  const responder = createQuestionResponder({
+    shouldHandle: () => true,
+    bridge: { send: async () => ({ data: { message_id: 'om_1' } }), reply: async () => ({}) },
+    state: store(),
+    config: {},
+    waitForAnswer: () => { waitCalls += 1; return new Promise(() => {}) },
+  })
+  const result = await Promise.race([
+    responder({
+      agent: { session: { id: 's1' } },
+      questions: [{ id: 'q', options: [{ label: '甲' }] }],
+      signal: controller.signal,
+    }, async () => 'x').then(() => ({ kind: 'resolved' }), (error) => ({ kind: 'rejected', error })),
+    new Promise((resolve) => setTimeout(() => resolve({ kind: 'timeout' }), 100)),
+  ])
+  assert.equal(result.kind, 'rejected', result)
+  assert.equal(waitCalls, 0)
+})

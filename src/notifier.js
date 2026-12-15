@@ -38,10 +38,10 @@ export function createNotifier({
   }
 
   /** Falls back to a bare header when composition fails: a silent turn is worse. */
-  async function textOf(sessionId, error) {
+  async function textOf(sessionId, error, meta) {
     if (typeof compose === 'function') {
       try {
-        const text = await compose(sessionId, error)
+        const text = await compose(sessionId, error, meta)
         if (typeof text === 'string' && text.trim() !== '') return text
       } catch (composeError) {
         logger?.warn?.(`[dsh-feishu-relay] compose failed: ${String(composeError)}`)
@@ -51,14 +51,14 @@ export function createNotifier({
     return header
   }
 
-  async function flush(sessionId, error) {
+  async function flush(sessionId, error, meta) {
     if (isWatched !== undefined && !isWatched(sessionId)) {
       logger?.info?.(`session ${sessionId} is not watched; notify skipped`)
       return
     }
     const info = await sessionInfo(sessionId)
     if (info === undefined) return
-    const text = await textOf(sessionId, error)
+    const text = await textOf(sessionId, error, meta)
     const notice = notices?.push({
       id: `nf:${sessionId}:${String(now())}`,
       kind: 'notify',
@@ -93,7 +93,7 @@ export function createNotifier({
   }
 
   return {
-    async handleStatus(sessionId, isRunning) {
+    async handleStatus(sessionId, isRunning, meta) {
       const id = String(sessionId)
       logger?.info?.(`status ${id} running=${String(isRunning)}`)
       if (isRunning) return
@@ -105,7 +105,7 @@ export function createNotifier({
       const dedupeMs = Number.isFinite(configuredDedupe) ? Math.max(0, configuredDedupe) : 10000
       if (now() - last < dedupeMs) { logger?.info?.('dedupe window; skipped'); return }
       lastSent.set(id, now())
-      await flush(id, error)
+      await flush(id, error, meta)
     },
     async handleError(sessionId, message) {
       if (config.notifyOnError === false) return

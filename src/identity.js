@@ -169,19 +169,23 @@ export function createSignInWatcher({
     const change = evaluateIdentity({ previous: current, next })
     if (change === undefined) return undefined
     if (change.kind === 'signed-out') {
+      const previous = current
       current = undefined
       try {
         onLost?.(change)
       } catch (error) {
+        current = previous
         onError?.(error)
         return { kind: 'error', error }
       }
       return change
     }
+    const previous = current
     current = change.owner
     try {
       onChange?.(change)
     } catch (error) {
+      current = previous
       onError?.(error)
       return { kind: 'error', error }
     }

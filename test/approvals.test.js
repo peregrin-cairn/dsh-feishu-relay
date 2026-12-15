@@ -192,3 +192,18 @@ test('safeCommands 命中时不启动 native 回答器', async () => {
   assert.equal(await responder({ agent, toolName: 'pwsh', callId: 'c1' }, async () => 'ask'), 'allowed-once')
   assert.equal(nativeCalls, 0)
 })
+
+test('参数不可读时即使白名单只匹配工具名也不放行', async () => {
+  const sent = []
+  const responder = createApprovalResponder({
+    shouldHandle: () => true,
+    bridge: { send: async (text) => { sent.push(text); return { data: { message_id: 'om_1' } } } },
+    state: store(),
+    config: { safeCommands: ['^pwsh\\b'] },
+    lookupArgs: async () => undefined,
+    waitForApproval: async () => 'approve',
+  })
+  const out = await responder({ agent, toolName: 'pwsh', callId: 'c1' }, async () => 'x')
+  assert.equal(out, 'rejected')
+  assert.ok(sent.every(text => !text.includes('1 批准')))
+})

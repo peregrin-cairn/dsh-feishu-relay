@@ -57,7 +57,11 @@ export function createApprovalResponder({
 
     // A pattern the user pre-approved needs no card at all; log the match so an
     // over-broad pattern is discoverable after the fact.
-    const safeHit = matchesSafeCommand({ toolName: req.toolName, args }, config?.safeCommands)
+    // A missing command excerpt must never authorize anything by matching only
+    // the tool name: the whitelist is for known read-only commands, not blind calls.
+    const safeHit = typeof args === 'string' && args !== ''
+      ? matchesSafeCommand({ toolName: req.toolName, args }, config?.safeCommands)
+      : undefined
     if (safeHit !== undefined) {
       logger?.info?.(`approval auto-allowed by safeCommands /${safeHit}/ session=${sessionId} tool=${req.toolName}`)
       return 'allowed-once'

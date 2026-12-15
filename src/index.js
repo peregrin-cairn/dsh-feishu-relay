@@ -1,6 +1,5 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { createFeishuBridge } from './bridge.js'
 import { createStateStore } from './state.js'
 import { createQuestionResponder } from './questions.js'
@@ -14,13 +13,15 @@ import { withContent } from './content.js'
 import { resolveLarkCli } from './lark-cli.js'
 import { renderWatchNotice } from './watch-notice.js'
 import { createIdentityGate, createSignInWatcher, describeIdentity, resolveOwner } from './identity.js'
-import { PREFIX, renderFailure, renderTurnEnd, sessionLabel } from './format.js'
-import { SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt, summarizeTurn } from './summarize.js'
-import { localClock, localDate } from './docs.js'
+import { PREFIX, sessionLabel } from './format.js'
 import { Config, normalizeSettings } from './config.js'
 import { createDocPublisher } from './doc-publisher.js'
 import { createSessionReader } from './session-reader.js'
 import { createRelayCommand } from './relay-command.js'
+import { createFileLogger } from './file-logger.js'
+import { createLlmSummary } from './llm-summary.js'
+import { createDeliverables } from './deliverables.js'
+import { createTurnReporter } from './turn-reporter.js'
 
 /** Where `@deepseek-ai/dsh-feishu` may have installed lark-cli, most specific first. */
 function cliAnchors(ctx) {
@@ -222,6 +223,7 @@ export function apply(ctx, config = {}) {
      */
     contextTail: (sessionId) => reader.contextTail(sessionId),
     waitForAnswer: ({ requestId, feishuMessageIds, currentMessageId, signal }) => new Promise((resolve) => {
+      if (signal?.aborted === true) { resolve(undefined); return }
       const waiter = { messageIds: [...feishuMessageIds], currentMessageId, allowUnquoted: true, resolve }
       waits.set(requestId, waiter)
       signal?.addEventListener('abort', () => {
@@ -297,96 +299,21 @@ export function apply(ctx, config = {}) {
     workdir,
     config: settings,
     logger,
-    bridge,
     signal: abort,
   })
 
   const docPublisher = createDocPublisher({ state, bridge, config: settings, logger })
-
-  /**
-   * Optional LLM upgrade. Any missing service, abort or malformed answer returns
-   * undefined so `summarizeTurn` keeps the deterministic points.
-   */
-  async function summarizeWithLlm(text, options = {}) {
-    const llm = (() => { try { return ctx.get('llm') } catch { return undefined } })()
-    const selection = (() => { try { return ctx.get('agentDefaultModel')?.currentSelection?.() } catch { return undefined } })()
-    if (llm === undefined || selection?.provider === undefined || selection?.model === undefined) return undefined
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), Math.max(500, Number(settings.summaryLlmTimeoutMs) || 8000))
-    if (typeof timer.unref === 'function') timer.unref()
-    try {
-      const stream = llm.stream({
-        provider: selection.provider,
-        model: selection.model,
-        system: SUMMARY_SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: [{ type: 'text', text: buildSummaryPrompt(text, { maxPoints: options.maxPoints }) }] }],
-        maxTokens: 600,
-        signal: controller.signal,
-      })
-      let out = ''
-      for await (const chunk of stream) {
-        if (chunk?.type === 'text-delta') out += chunk.text
-        if (chunk?.type === 'finish') break
-      }
-      const start = out.indexOf('{')
-      const end = out.lastIndexOf('}')
-      if (start < 0 || end <= start) return undefined
-      return JSON.parse(out.slice(start, end + 1))
-    } catch {
-      return undefined
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-
-  /**
-   * Builds the turn-end (or failure) card: summary points, status counters and
-   * the full-body link. Never throws — the notifier falls back to a bare header.
-   */
-  async function composeTurnText(sessionId, error) {
-    const id = String(sessionId)
-    const label = await labelOf(id)
-    const turn = await reader.readTurn(id)
-    const mode = settings.summaryMode ?? 'auto'
-    const summary = mode === 'off'
-      ? { points: [], todo: undefined, mode: 'none' }
-      : await summarizeTurn({
-        text: turn.body,
-        llm: mode === 'auto' ? summarizeWithLlm : undefined,
-        timeoutMs: Number(settings.summaryLlmTimeoutMs) || 8000,
-        minCharsForLlm: Number(settings.summaryMinCharsForLlm) || 0,
-        maxPoints: Number(settings.summaryMaxPoints) || 3,
-        pointChars: Number(settings.summaryPointChars) || 60,
-      })
-    // The document's 要点 quality is the whole reason the LLM path exists, so record
-    // which producer actually ran — a silent fallback looks like a good summary.
-    logger.info(`summary mode=${summary.mode} points=${summary.points.length} for ${id}`)
-    const startedAt = turnStart.get(id)
-    const durationMs = startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt)
-    const doc = await docPublisher.ensureSessionDoc(id, label, summary, turn.body, {
-      durationMs,
-      tools: turn.tools,
-      files: turn.files,
-    }).catch(() => undefined)
-    // Prefer the deep link: Feishu restores a document to the reader's last
-    // position, so a bare URL can open anywhere in a page that grows all day.
-    const docUrl = doc?.anchorUrl ?? doc?.url
-    if (error !== undefined) return renderFailure({ label, reason: String(error), todo: summary.todo, docUrl })
-    return renderTurnEnd({
-      label,
-      durationMs,
-      headline: summary.headline,
-      points: summary.points,
-      todo: summary.todo,
-      docUrl,
-    })
-  }
+  const summarizeWithLlm = createLlmSummary({ ctx, settings })
+  const composeTurnText = createTurnReporter({
+    labelOf, reader, docPublisher, settings, logger, summarizeLlm: summarizeWithLlm,
+  })
+  const deliverables = createDeliverables({ reader, bridge, logger, config: settings, workdir })
 
   const notifier = createNotifier({
     bridge, state, config: settings, logger, notices,
     listSessions,
     compose: composeTurnText,
-    deliverables: reader.deliverables,
+    deliverables,
     isWatched: (sessionId) => state.isWatched(String(sessionId)),
   })
 
@@ -505,6 +432,7 @@ export function apply(ctx, config = {}) {
         logger.warn('ownerOpenId 已不再使用：授权者固定为 @deepseek-ai/dsh-feishu 当前登录的用户')
       }
       const owner = await resolveOwner({ runCli: (args) => bridge.runCli(args) })
+      if (disposed) return
       if (owner.openId === undefined) {
         logger.warn(`${owner.reason}; waiting for sign-in`)
         gate.setUnavailable(owner.reason)
@@ -551,7 +479,9 @@ export function apply(ctx, config = {}) {
       })
       if (seeded !== undefined) watching.seed(seeded)
       watching.start()
-    })()
+    })().catch((error) => {
+      logger.warn(`startup failed: ${String(error)}`)
+    })
     return async () => {
       disposed = true
       ready = false
@@ -635,48 +565,21 @@ export function apply(ctx, config = {}) {
   ctx.on('approval/request', approvalResponder, { prepend: true })
   ctx.on('api-session/status', (sessionId, running) => {
     const id = String(sessionId)
+    let meta
     if (running) {
       runningSessions.add(id)
       if (!turnStart.has(id)) turnStart.set(id, Date.now())
     } else {
       runningSessions.delete(id)
+      meta = { startedAt: turnStart.get(id) }
+      turnStart.delete(id)
     }
     void Promise.resolve()
-      .then(() => notifier.handleStatus(id, running))
+      .then(() => notifier.handleStatus(id, running, meta))
       .catch((error) => logger.warn(`notifier failed for ${id}: ${String(error)}`))
-      .finally(() => { if (!running) turnStart.delete(id) })
   })
   ctx.on('api-session/error', (sessionId, message) => {
     void Promise.resolve(notifier.handleError(String(sessionId), String(message)))
       .catch((error) => logger.warn(`notifier error handling failed: ${String(error)}`))
   })
-}
-
-function createFileLogger(base, dir) {
-  const file = join(dir, 'relay.log')
-  let dirReady = false
-  let size
-  const write = (level, text) => {
-    try {
-      if (!dirReady) {
-        mkdirSync(dir, { recursive: true })
-        dirReady = true
-        try { size = statSync(file).size } catch { size = 0 }
-      }
-      if (size !== undefined && size > 1_000_000) {
-        renameSync(file, `${file}.1`)
-        size = 0
-      }
-      const line = `${localDate()} ${localClock()} ${level} ${text}\n`
-      appendFileSync(file, line)
-      size = (size ?? 0) + Buffer.byteLength(line)
-    } catch {
-      // Logging must never fail the plugin; retry directory setup next time.
-      dirReady = false
-    }
-  }
-  return {
-    info(text) { write('INFO', text); base?.info?.(text) },
-    warn(text) { write('WARN', text); base?.warn?.(text) },
-  }
 }

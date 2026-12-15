@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSessionReader } from '../src/session-reader.js'
+import { createDeliverables } from '../src/deliverables.js'
 
 const eventsPage = () => ({
   records: [
@@ -25,10 +26,15 @@ test('attachMaxFiles=0 时不发送任何轮次文件', async () => {
   const reader = createSessionReader({
     sessionsApi,
     workdir: process.cwd(),
-    config: { attachFiles: true, attachMaxFiles: 0, attachMaxFileBytes: 1024 },
-    bridge: { sendFile: async (file) => { sent.push(file) } },
+    config: {},
   })
-  await reader.deliverables('s1', 'k')
+  const deliverables = createDeliverables({
+    reader,
+    bridge: { sendFile: async (file) => { sent.push(file) } },
+    config: { attachFiles: true, attachMaxFiles: 0, attachMaxFileBytes: 1024 },
+    workdir: process.cwd(),
+  })
+  await deliverables('s1', 'k')
   assert.deepEqual(sent, [])
 })
 

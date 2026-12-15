@@ -87,11 +87,13 @@ export function createQuestionResponder({
         let parsed = null
         let answerMessageId
         for (let attempt = 0; attempt < retries; attempt += 1) {
+          if (request.signal?.aborted === true) throw new Error('question aborted before waiting')
           const attemptAbort = new AbortController()
           const onRequestAbort = () => attemptAbort.abort()
           if (request.signal?.aborted === true) attemptAbort.abort()
           else request.signal?.addEventListener('abort', onRequestAbort, { once: true })
           let outcome
+          let timeout
           try {
             const pending = waitForAnswer({
               requestId,
@@ -101,8 +103,9 @@ export function createQuestionResponder({
               currentMessageId: messageId,
               signal: attemptAbort.signal,
             })
-            const waited = answerTimeoutMs > 0
-              ? Promise.race([pending, delayValue(answerTimeoutMs, undefined)])
+            timeout = answerTimeoutMs > 0 ? timeoutValue(answerTimeoutMs) : undefined
+            const waited = timeout !== undefined
+              ? Promise.race([pending, timeout.promise])
               : pending
             outcome = await raceNative(waited)
             if (outcome.kind === 'gone') {
@@ -112,6 +115,7 @@ export function createQuestionResponder({
               outcome = await raceNative(waited)
             }
           } finally {
+            timeout?.cancel()
             attemptAbort.abort()
             request.signal?.removeEventListener('abort', onRequestAbort)
           }
@@ -188,11 +192,16 @@ export function renderQuestion(question, label, context, docUrl) {
   })
 }
 
-function delayValue(ms, value) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(value), Math.max(1, ms))
+function timeoutValue(ms) {
+  let timer
+  const promise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(undefined), Math.max(1, ms))
     if (typeof timer.unref === 'function') timer.unref()
   })
+  return {
+    promise,
+    cancel() { clearTimeout(timer) },
+  }
 }
 
 /**
