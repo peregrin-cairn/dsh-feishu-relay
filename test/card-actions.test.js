@@ -94,3 +94,53 @@ test('未知请求与错误类型被忽略', () => {
   handler(event())
   assert.equal(waits.has('a:s1:c1'), true)
 })
+
+test('多选表单提交按勾选项结算 waiter', () => {
+  const resolved = []
+  const waits = new Map([['q:s1:r1', {
+    kind: 'question', questionId: 'q1', optionCount: 3, multiSelect: true,
+    messageIds: ['om_1'], currentMessageId: 'om_1', resolve: (value) => resolved.push(value),
+  }]])
+  const handler = createCardActionHandler({ waits, bridge: {}, config, logger: {} })
+  handler(event({
+    action_tag: 'button',
+    action_value: '',
+    form_value: JSON.stringify({ opt_0: true, opt_1: false, opt_2: true }),
+  }))
+  assert.equal(waits.has('q:s1:r1'), false)
+  assert.deepEqual(resolved, [{ text: '1,3', messageId: undefined, card: { token: 'tok_1', messageId: 'om_1' } }])
+})
+
+test('多选表单空提交不结算并提示至少选一项', async () => {
+  const replies = []
+  const waits = new Map([['q:s1:r1', {
+    kind: 'question', questionId: 'q1', optionCount: 2, multiSelect: true,
+    messageIds: ['om_1'], currentMessageId: 'om_1', resolve: () => { throw new Error('should not resolve') },
+  }]])
+  const handler = createCardActionHandler({
+    waits, bridge: { reply: async (messageId, text) => { replies.push({ messageId, text }) } }, config, logger: {},
+  })
+  handler(event({ action_tag: 'button', action_value: '', form_value: JSON.stringify({ opt_0: false, opt_1: false }) }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(waits.has('q:s1:r1'), true)
+  assert.equal(replies.length, 1)
+  assert.ok(replies[0].text.includes('至少'))
+})
+
+test('非多选 waiter 忽略表单提交；表单提交同样校验 owner', () => {
+  const waits = new Map([['q:s1:r1', {
+    kind: 'question', questionId: 'q1', optionCount: 2, multiSelect: false,
+    messageIds: ['om_1'], currentMessageId: 'om_1', resolve: () => { throw new Error('should not resolve') },
+  }]])
+  const handler = createCardActionHandler({ waits, bridge: {}, config, logger: {} })
+  const form = event({ action_tag: 'button', action_value: '', form_value: JSON.stringify({ opt_0: true }) })
+  handler(form)
+  assert.equal(waits.has('q:s1:r1'), true)
+  const ownerWait = new Map([['q:s1:r1', {
+    kind: 'question', questionId: 'q1', optionCount: 2, multiSelect: true,
+    messageIds: ['om_1'], currentMessageId: 'om_1', resolve: () => { throw new Error('should not resolve') },
+  }]])
+  const ownerHandler = createCardActionHandler({ waits: ownerWait, bridge: {}, config, logger: {} })
+  ownerHandler({ ...form, operator_id: 'ou_other' })
+  assert.equal(ownerWait.has('q:s1:r1'), true)
+})

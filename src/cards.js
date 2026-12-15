@@ -13,14 +13,14 @@ export const CARD_KIND = 'dsh-feishu-relay'
 export const MAX_QUESTION_OPTIONS = 6
 export const APPROVAL_HINT = '若按钮无反应，引用本条回复 1 批准 / 2 拒绝。'
 export const QUESTION_HINT = '点击选项即可作答；也可引用本条回复序号或直接回复文字。'
+export const MULTI_QUESTION_HINT = '勾选一项或多项后点击「提交选择」；也可引用本条回复序号或直接回复文字。'
 
 /**
- * A single-select question with a short option list fits on a card. Multi-select,
- * free-form, and very long option lists stay on the text card.
+ * A question with a short option list fits on a card (single-select buttons or
+ * multi-select checkbox form). Free-form and very long option lists stay on text.
  */
 export function canUseQuestionCard(question) {
-  return question?.multiSelect !== true
-    && Array.isArray(question?.options)
+  return Array.isArray(question?.options)
     && question.options.length > 0
     && question.options.length <= MAX_QUESTION_OPTIONS
 }
@@ -65,8 +65,29 @@ export function acceptCardAction(event, { ownerOpenId } = {}) {
   if (event.type !== 'card.action.trigger') return false
   if (event.operator_id !== owner) return false
   if (typeof event.message_id !== 'string' || event.message_id === '') return false
-  if (typeof event.action_value !== 'string' || event.action_value === '') return false
+  const hasAction = typeof event.action_value === 'string' && event.action_value !== ''
+  const hasForm = typeof event.form_value === 'string' && event.form_value !== ''
+  if (!hasAction && !hasForm) return false
   return true
+}
+
+/** Extracts checked option indexes (`opt_<n>`) from a card form submission. */
+export function parseFormSelection(raw) {
+  let value
+  try {
+    value = typeof raw === 'string' ? JSON.parse(raw) : raw
+  } catch {
+    return undefined
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const selected = []
+  for (const [key, held] of Object.entries(value)) {
+    const match = /^opt_(\d+)$/.exec(key)
+    if (match === null) continue
+    const on = held === true || held === 'true' || held === 1 || held === '1'
+    if (on) selected.push(Number(match[1]))
+  }
+  return [...new Set(selected)].sort((a, b) => a - b)
 }
 
 function headerOf(title, template) {
@@ -120,6 +141,7 @@ export function buildQuestionCard({
   detail,
   context,
   options = [],
+  multiSelect = false,
   docUrl,
   actionBase,
 } = {}) {
@@ -137,17 +159,41 @@ export function buildQuestionCard({
   const base = { ...actionBase, action: 'question' }
   const elements = [
     { tag: 'markdown', content: lines.join('\n') },
-    { tag: 'markdown', element_id: 'relayHint', content: QUESTION_HINT },
+    { tag: 'markdown', element_id: 'relayHint', content: multiSelect ? MULTI_QUESTION_HINT : QUESTION_HINT },
   ]
-  options.forEach((option, index) => {
+  const optionText = (option) => {
     const labelText = truncate(oneLine(option?.label), OPTION_MAX)
     const description = oneLine(option?.description)
-    const content = description === '' ? labelText : truncate(`${labelText} — ${description}`, OPTION_MAX + 20)
-    elements.push(button(content, index === 0 ? 'primary_filled' : 'default', buildActionValue({
-      ...base,
-      optionIndex: index,
-    })))
-  })
+    return description === '' ? labelText : truncate(`${labelText} — ${description}`, OPTION_MAX + 20)
+  }
+  if (multiSelect) {
+    elements.push({
+      tag: 'form',
+      name: 'relayForm',
+      elements: [
+        ...options.map((option, index) => ({
+          tag: 'checker',
+          name: `opt_${index}`,
+          checked: false,
+          text: { tag: 'plain_text', content: optionText(option) },
+        })),
+        {
+          tag: 'button',
+          name: 'relaySubmit',
+          text: { tag: 'plain_text', content: '提交选择' },
+          type: 'primary_filled',
+          form_action_type: 'submit',
+        },
+      ],
+    })
+  } else {
+    options.forEach((option, index) => {
+      elements.push(button(optionText(option), index === 0 ? 'primary_filled' : 'default', buildActionValue({
+        ...base,
+        optionIndex: index,
+      })))
+    })
+  }
   return {
     schema: '2.0',
     header: headerOf(title, 'blue'),
@@ -162,7 +208,11 @@ export function buildResolvedCard(card, resultText) {
   copy.body = {
     ...copy.body,
     elements: [
-      ...elements.filter(element => element?.tag !== 'button' && element?.element_id !== 'relayHint'),
+      ...elements.filter(element =>
+        element?.tag !== 'button'
+        && element?.tag !== 'form'
+        && element?.tag !== 'checker'
+        && element?.element_id !== 'relayHint'),
       { tag: 'markdown', content: `**${oneLine(resultText)}**` },
     ],
   }

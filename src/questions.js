@@ -92,6 +92,7 @@ export function createQuestionResponder({
             detail: question.detail,
             context,
             options: question.options,
+            multiSelect: question.multiSelect === true,
             docUrl: written?.url,
             actionBase,
           })
@@ -122,6 +123,7 @@ export function createQuestionResponder({
               feishuMessageIds: [...feishuMessageIds],
               currentMessageId: messageId,
               optionCount: Array.isArray(question.options) ? question.options.length : 0,
+              multiSelect: question.multiSelect === true,
               signal: attemptAbort.signal,
             })
             timeout = answerTimeoutMs > 0 ? timeoutValue(answerTimeoutMs) : undefined

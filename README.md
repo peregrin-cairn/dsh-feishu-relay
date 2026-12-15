@@ -97,7 +97,7 @@ github:peregrin-cairn/dsh-feishu-relay#<40 位 commit>
 
 **提问 / 审批**（≤8 行，选项与回复提示始终可见；审批参数一次给全，完整版在网页会话里看）。提问的完整背景与全部选项写进在线文档，卡片只留 1～2 句并给出直达链接：
 
-> `interactiveCards`（默认 `true`）开启时，审批和 1～6 个选项的单选提问改发飞书交互卡片：点「批准本次」「拒绝」或选项按钮即可作答；多选、无选项、超过 6 个选项或自由输入仍发纯文本卡。引用回复 `1`/`2` 或选项序号作为兜底始终可用。
+> `interactiveCards`（默认 `true`）开启时，审批和 1～6 个选项的提问改发飞书交互卡片：审批点「批准本次」「拒绝」，单选题点选项按钮，多选题勾选一项或多项后点「提交选择」。无选项、超过 6 个选项或自由输入仍发纯文本卡；引用回复 `1`/`2` 或选项序号作为兜底始终可用。
 
 ```
 【提问 · 需你回复】start-mate@0.4 · 917e369a
@@ -227,7 +227,7 @@ node scripts/reload-and-verify.mjs --dry-run
 | `larkCli` | profile 里的 `lark-cli` 解析不到时 |
 | `cwd` | 附件要按别的工作目录解析时 |
 
-常改的几项与默认值：`bridgeUnwatched: true`（未值守会话在无网页时是否也接管）、`fallbackDelayMs: 0`（原生卡片弹出后多久再推飞书）、`approvalTimeoutMs: 600000`、`attachFiles: true`（是否外发工作区文件）、`interactiveCards: true`（审批/单选提问发交互卡片按钮）、`webPollMs: 2000`、`webToastMs: 10000`。
+常改的几项与默认值：`bridgeUnwatched: true`（未值守会话在无网页时是否也接管）、`fallbackDelayMs: 0`（原生卡片弹出后多久再推飞书）、`approvalTimeoutMs: 600000`、`attachFiles: true`（是否外发工作区文件）、`interactiveCards: true`（审批/单选/多选提问发交互卡片）、`webPollMs: 2000`、`webToastMs: 10000`。
 
 ## 安装
 

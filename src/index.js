@@ -229,12 +229,13 @@ export function apply(ctx, config = {}) {
      * about a summary the person cannot see there.
      */
     contextTail: (sessionId) => reader.contextTail(sessionId),
-    waitForAnswer: ({ requestId, feishuMessageIds, currentMessageId, questionId, optionCount, signal }) => new Promise((resolve) => {
+    waitForAnswer: ({ requestId, feishuMessageIds, currentMessageId, questionId, optionCount, multiSelect, signal }) => new Promise((resolve) => {
       if (signal?.aborted === true) { resolve(undefined); return }
       const waiter = {
         kind: 'question',
         questionId,
         optionCount,
+        multiSelect: multiSelect === true,
         messageIds: [...feishuMessageIds],
         currentMessageId,
         allowUnquoted: true,

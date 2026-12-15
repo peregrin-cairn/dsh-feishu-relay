@@ -7,11 +7,12 @@ import {
   buildResolvedCard,
   canUseQuestionCard,
   parseActionValue,
+  parseFormSelection,
 } from '../src/cards.js'
 
-test('canUseQuestionCard 只接受单选且有 1..6 个选项', () => {
+test('canUseQuestionCard 接受单选/多选且有 1..6 个选项', () => {
   assert.equal(canUseQuestionCard({ options: [{ label: 'A' }] }), true)
-  assert.equal(canUseQuestionCard({ options: [{ label: 'A' }], multiSelect: true }), false)
+  assert.equal(canUseQuestionCard({ options: [{ label: 'A' }], multiSelect: true }), true)
   assert.equal(canUseQuestionCard({ options: [] }), false)
   assert.equal(canUseQuestionCard({ options: Array.from({ length: 7 }, (_, i) => ({ label: `o${i}` })) }), false)
 })
@@ -69,4 +70,41 @@ test('结果卡去掉按钮并追加结果文字', () => {
   assert.equal(resolved.body.elements.some(el => el.tag === 'button'), false)
   assert.equal(resolved.body.elements.some(el => el.element_id === 'relayHint'), false)
   assert.ok(JSON.stringify(resolved).includes('已批准'))
+})
+
+test('多选提问卡使用表单勾选框与提交按钮', () => {
+  const card = buildQuestionCard({
+    label: 'T · s1', question: '选哪些？', context: '背景',
+    options: [{ label: '甲' }, { label: '乙' }, { label: '丙' }],
+    multiSelect: true,
+    actionBase: { action: 'question', requestId: 'q:s1:r1', questionId: 'q1' },
+  })
+  assert.equal(card.schema, '2.0')
+  const form = card.body.elements.find(el => el.tag === 'form')
+  assert.ok(form !== undefined)
+  const checkers = form.elements.filter(el => el.tag === 'checker')
+  assert.equal(checkers.length, 3)
+  assert.deepEqual(checkers.map(el => el.name), ['opt_0', 'opt_1', 'opt_2'])
+  const submit = form.elements.find(el => el.tag === 'button')
+  assert.equal(submit.form_action_type, 'submit')
+  assert.equal(submit.behaviors, undefined)
+  assert.ok(JSON.stringify(card).includes('提交选择'))
+})
+
+test('parseFormSelection 解析勾选结果并忽略未知字段', () => {
+  assert.deepEqual(parseFormSelection(JSON.stringify({ opt_0: true, opt_1: false, opt_2: 'true', other: true })), [0, 2])
+  assert.deepEqual(parseFormSelection(JSON.stringify({ opt_0: false })), [])
+  assert.equal(parseFormSelection('not json'), undefined)
+})
+
+test('多选结果卡移除整个表单', () => {
+  const card = buildQuestionCard({
+    label: 'T · s1', question: '选哪些？',
+    options: [{ label: '甲' }, { label: '乙' }],
+    multiSelect: true,
+    actionBase: { action: 'question', requestId: 'q:s1:r1', questionId: 'q1' },
+  })
+  const resolved = buildResolvedCard(card, '已答复：甲、乙')
+  assert.equal(resolved.body.elements.some(el => el.tag === 'form' || el.tag === 'checker'), false)
+  assert.ok(JSON.stringify(resolved).includes('已答复：甲、乙'))
 })

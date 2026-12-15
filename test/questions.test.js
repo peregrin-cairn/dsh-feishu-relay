@@ -184,22 +184,43 @@ test('单选提问通过 sendCard 发送交互卡，按钮回答后更新卡片�
   assert.equal(replies.length, 0)
 })
 
-test('关闭 interactiveCards 或多选时仍发纯文本提问卡', async () => {
-  for (const config of [{ interactiveCards: false }, { interactiveCards: true }]) {
-    const sent = []
-    const bridge = {
-      sendCard: async (card) => { sent.push(card); return { data: { message_id: 'om_card' } } },
-      send: async (text) => { sent.push(text); return { data: { message_id: 'om_text' } } },
-    }
-    const responder = createQuestionResponder({
-      shouldHandle: () => true, bridge, state: store(), config,
-      waitForAnswer: async () => '1',
-    })
-    const multi = config.interactiveCards === true
-    await responder({
-      agent: { session: { id: 's1' } },
-      questions: [{ id: 'q', options: [{ label: '甲' }, { label: '乙' }], multiSelect: multi }],
-    }, async () => {})
-    assert.equal(typeof sent[0], 'string')
+test('关闭 interactiveCards 时多选仍发纯文本提问卡', async () => {
+  const sent = []
+  const bridge = {
+    sendCard: async (card) => { sent.push(card); return { data: { message_id: 'om_card' } } },
+    send: async (text) => { sent.push(text); return { data: { message_id: 'om_text' } } },
   }
+  const responder = createQuestionResponder({
+    shouldHandle: () => true, bridge, state: store(), config: { interactiveCards: false },
+    waitForAnswer: async () => '1',
+  })
+  await responder({
+    agent: { session: { id: 's1' } },
+    questions: [{ id: 'q', options: [{ label: '甲' }, { label: '乙' }], multiSelect: true }],
+  }, async () => {})
+  assert.equal(typeof sent[0], 'string')
+})
+
+test('多选提问发送表单卡片，提交后更新卡片', async () => {
+  const sent = []
+  const updated = []
+  const bridge = {
+    sendCard: async (card) => { sent.push(card); return { data: { message_id: 'om_card' } } },
+    send: async (text) => { sent.push(text); return { data: { message_id: 'om_text' } } },
+    reply: async () => ({}),
+    updateCard: async (token, card) => { updated.push({ token, card }); return {} },
+  }
+  const responder = createQuestionResponder({
+    shouldHandle: () => true, bridge, state: store(), config: { interactiveCards: true },
+    waitForAnswer: async () => ({ text: '1,2', messageId: undefined, card: { token: 'tok_2', messageId: 'om_card' } }),
+  })
+  const out = await responder({
+    agent: { session: { id: 's1' } },
+    questions: [{ id: 'q', options: [{ label: '甲' }, { label: '乙' }], multiSelect: true }],
+  }, async () => {})
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].schema, '2.0')
+  assert.equal(sent[0].body.elements.some(el => el.tag === 'form'), true)
+  assert.equal(updated.length, 1)
+  assert.deepEqual(out, { answers: [{ id: 'q', selected: ['甲', '乙'] }] })
 })
