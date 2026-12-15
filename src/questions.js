@@ -28,9 +28,15 @@ export function createQuestionResponder({
     // Native first: when a web client is connected the person sees DSH's own
     // card immediately, and we only bridge to Feishu if nobody answers in time.
     const native = beginNative?.(next)
+    let nativeUsable = native !== undefined
     if (native !== undefined) {
       const first = await firstOfNative(native)
-      if (first.kind === 'native' && first.value !== undefined) return first.value
+      if (first.kind === 'native') {
+        if (first.value !== undefined) return first.value
+        nativeUsable = false
+      } else if (first.kind === 'gone') {
+        nativeUsable = false
+      }
     }
 
     const requestId = `q:${sessionId}:${Math.random().toString(36).slice(2, 10)}`
@@ -46,7 +52,7 @@ export function createQuestionResponder({
     const answerTimeoutMs = Math.max(0, Number(config?.questionTimeoutMs) || 0)
 
     const raceNative = async (promise) => {
-      if (native === undefined) return { kind: 'feishu', value: await promise }
+      if (!nativeUsable) return { kind: 'feishu', value: await promise }
       return Promise.race([promise.then(value => ({ kind: 'feishu', value })), native])
     }
 
@@ -81,17 +87,34 @@ export function createQuestionResponder({
         let parsed = null
         let answerMessageId
         for (let attempt = 0; attempt < retries; attempt += 1) {
-          const pending = waitForAnswer({
-            requestId,
-            sessionId,
-            questionId: question.id,
-            feishuMessageIds: [...feishuMessageIds],
-            currentMessageId: messageId,
-            signal: request.signal,
-          })
-          const outcome = await raceNative(answerTimeoutMs > 0
-            ? Promise.race([pending, delayValue(answerTimeoutMs, undefined)])
-            : pending)
+          const attemptAbort = new AbortController()
+          const onRequestAbort = () => attemptAbort.abort()
+          if (request.signal?.aborted === true) attemptAbort.abort()
+          else request.signal?.addEventListener('abort', onRequestAbort, { once: true })
+          let outcome
+          try {
+            const pending = waitForAnswer({
+              requestId,
+              sessionId,
+              questionId: question.id,
+              feishuMessageIds: [...feishuMessageIds],
+              currentMessageId: messageId,
+              signal: attemptAbort.signal,
+            })
+            const waited = answerTimeoutMs > 0
+              ? Promise.race([pending, delayValue(answerTimeoutMs, undefined)])
+              : pending
+            outcome = await raceNative(waited)
+            if (outcome.kind === 'gone') {
+              // The web answerer gave up before Feishu was even asked; keep waiting
+              // on the same Feishu request instead of failing the question.
+              nativeUsable = false
+              outcome = await raceNative(waited)
+            }
+          } finally {
+            attemptAbort.abort()
+            request.signal?.removeEventListener('abort', onRequestAbort)
+          }
           if (outcome.kind === 'native') {
             // The web answered first: tell the phone card it is over.
           if (messageId !== undefined) {

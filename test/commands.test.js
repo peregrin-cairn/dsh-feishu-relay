@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInbound, listPendingRequests, renderStaleMenuReply } from '../src/commands.js'
+import { createInbound, isRelayDirective, listPendingRequests, renderStaleMenuReply } from '../src/commands.js'
 import { createStateStore } from '../src/state.js'
 
 const makeState = () => {
@@ -139,4 +139,25 @@ test('引用旧卡且已无待回复时，说明当前已清空', () => {
   })
   assert.ok(text.includes('这个会话已经没有待回复'))
   assert.ok(text.includes('其他会话还有 1 条'))
+})
+
+test('/relay stop 引用通知时停止对应值守会话', async () => {
+  const stopped = []
+  const state = makeState()
+  await state.putRequest({ requestId: 'r1', sessionId: 's1', kind: 'question', feishuMessageIds: ['om_q1'] })
+  const inbound = createInbound({
+    ...base(), state, bridge: { reply: async () => {} },
+    prompt: async () => {},
+    running: () => ['s1', 's2'],
+    stop: async (id) => { stopped.push(id); return true },
+  })
+  await inbound(event({ content: '/relay stop', reply_to: 'om_q1' }), undefined)
+  assert.deepEqual(stopped, ['s1'])
+})
+
+test('手机命令与 !! 指令不被当作未引用提问答案', () => {
+  assert.equal(isRelayDirective('/relay sessions'), true)
+  assert.equal(isRelayDirective('  /relay stop'), true)
+  assert.equal(isRelayDirective('!!先停一下'), true)
+  assert.equal(isRelayDirective('选项 1'), false)
 })

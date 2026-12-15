@@ -95,6 +95,23 @@ test('notifyOnTurnEnd=false 时不发结束通知', async () => {
   assert.deepEqual(sent, [])
 })
 
+test('通知被跳过时错误不会挂到下一轮', async () => {
+  const errors = []
+  let watched = false
+  const n = createNotifier({
+    ...base,
+    isWatched: () => watched,
+    config: { notifyOnTurnEnd: true, notifyDedupeMs: 0 },
+    bridge: { send: async () => ({}) },
+    compose: async (_sessionId, error) => { errors.push(error); return '【完成】x' },
+  })
+  await n.handleError('s1', 'boom')
+  await n.handleStatus('s1', false)
+  watched = true
+  await n.handleStatus('s1', false)
+  assert.deepEqual(errors, [undefined])
+})
+
 test('去重窗口内不重复发', async () => {
   const sent = []
   let clock = 1_000_000

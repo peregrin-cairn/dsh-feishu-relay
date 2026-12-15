@@ -51,15 +51,13 @@ export function createNotifier({
     return header
   }
 
-  async function flush(sessionId) {
+  async function flush(sessionId, error) {
     if (isWatched !== undefined && !isWatched(sessionId)) {
       logger?.info?.(`session ${sessionId} is not watched; notify skipped`)
       return
     }
     const info = await sessionInfo(sessionId)
     if (info === undefined) return
-    const error = errors.get(sessionId)
-    errors.delete(sessionId)
     const text = await textOf(sessionId, error)
     const notice = notices?.push({
       id: `nf:${sessionId}:${String(now())}`,
@@ -84,8 +82,7 @@ export function createNotifier({
       const messageId = sent?.data?.message_id
       if (messageId !== undefined && state !== undefined) {
         const requestId = relayKey('nf', messageId)
-        await state.putRequest({ requestId, sessionId, kind: 'notify', feishuMessageIds: [messageId] })
-        await state.setRequestState(requestId, 'done')
+        await state.putRequest({ requestId, sessionId, kind: 'notify', feishuMessageIds: [messageId], state: 'done' })
       }
       if (notice !== undefined) notices?.complete(notice.id, 'done')
     }
@@ -100,15 +97,19 @@ export function createNotifier({
       const id = String(sessionId)
       logger?.info?.(`status ${id} running=${String(isRunning)}`)
       if (isRunning) return
+      const error = errors.get(id)
+      errors.delete(id)
       if (config.notifyOnTurnEnd === false) { logger?.info?.('notifyOnTurnEnd disabled; skipped'); return }
       const last = lastSent.get(id) ?? 0
-      const dedupeMs = Number(config.notifyDedupeMs) > 0 ? Number(config.notifyDedupeMs) : 10000
+      const configuredDedupe = Number(config.notifyDedupeMs)
+      const dedupeMs = Number.isFinite(configuredDedupe) ? Math.max(0, configuredDedupe) : 10000
       if (now() - last < dedupeMs) { logger?.info?.('dedupe window; skipped'); return }
       lastSent.set(id, now())
-      await flush(id)
+      await flush(id, error)
     },
     async handleError(sessionId, message) {
       if (config.notifyOnError === false) return
+      if (config.notifyOnTurnEnd === false) return
       errors.set(String(sessionId), String(message))
     },
   }

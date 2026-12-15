@@ -121,3 +121,17 @@ test('纯文本答案（无消息编号）也能回执，回执挂在题卡上',
   assert.equal(replies[0].messageId, 'om_card')
   assert.ok(replies[0].text.includes('自由回答'))
 })
+
+test('native gone 时继续等飞书而不是立即失败', async () => {
+  const responder = createQuestionResponder({
+    shouldHandle: () => true,
+    bridge: { send: async () => ({ data: { message_id: 'om_1' } }), reply: async () => ({}) },
+    state: store(),
+    config: {},
+    waitForAnswer: async () => '1',
+    beginNative: () => Promise.resolve({ kind: 'gone' }),
+    firstOfNative: async () => ({ kind: 'gone' }),
+  })
+  const out = await responder({ agent: { session: { id: 's1' } }, questions: [{ id: 'q', options: [{ label: '甲' }] }] }, async () => 'x')
+  assert.deepEqual(out, { answers: [{ id: 'q', selected: ['甲'] }] })
+})

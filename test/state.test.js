@@ -120,16 +120,20 @@ test('the conversation id is recorded once and survives a reload', async () => {
   }
 })
 
-test('a blank or repeated conversation id does not rewrite the state file', async () => {
+test('a blank conversation id clears the recorded chat and a repeated id is a no-op', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-state-chat2-'))
   try {
     const store = createStateStore({ dir })
     await store.load()
     await store.setChatId('oc_example')
-    const before = readFileSync(join(dir, 'state.json'), 'utf8')
-    await store.setChatId('')
+    const written = readFileSync(join(dir, 'state.json'), 'utf8')
     await store.setChatId('oc_example')
-    assert.equal(readFileSync(join(dir, 'state.json'), 'utf8'), before)
+    assert.equal(readFileSync(join(dir, 'state.json'), 'utf8'), written)
+    await store.setChatId('')
+    assert.equal(store.getChatId(), '')
+    const reloaded = createStateStore({ dir })
+    await reloaded.load()
+    assert.equal(reloaded.getChatId(), '')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

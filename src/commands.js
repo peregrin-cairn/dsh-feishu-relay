@@ -3,6 +3,15 @@ import { PREFIX, oneLine, renderReceipt, sessionLabel } from './format.js'
 
 const PICK_TTL_MS = 120000
 
+/**
+ * Whether a phone message is a relay command or an inline `!!` instruction.
+ * Those must never be consumed as an answer to an unquoted pending question.
+ */
+export function isRelayDirective(text) {
+  const value = String(text ?? '').trim()
+  return /^\/relay(?:\s|$)/i.test(value) || value.startsWith('!!')
+}
+
 export function createInbound({
   state,
   bridge,
@@ -49,7 +58,8 @@ export function createInbound({
           return
         }
         if (verb === 'stop' && typeof stop === 'function') {
-          await safeReply(bridge, messageId, await stopRunning(state, running, stop))
+          const quoted = target ?? await resolveByReply(event, state)
+          await safeReply(bridge, messageId, await stopRunning(state, running, stop, quoted?.sessionId))
           return
         }
         await safeReply(bridge, messageId, renderReceipt({
@@ -225,9 +235,19 @@ async function renderProgress(state, running, progressOf) {
   return lines.join('\n')
 }
 
-async function stopRunning(state, running, stop) {
+async function stopRunning(state, running, stop, requestedId) {
   const ids = (typeof running === 'function' ? running() : [])
-    .filter(id => state.isWatched(String(id)))
+    .filter(id => typeof state.isWatched === 'function' ? state.isWatched(String(id)) : true)
+  if (typeof requestedId === 'string' && requestedId !== '') {
+    const id = String(requestedId)
+    if (!ids.includes(id)) {
+      return `会话 ${id.slice(-8)} 当前没有在运行，无需停止。`
+    }
+    const ok = await stop(id)
+    return ok
+      ? `已请求停止 ${id.slice(-8)} 的当前轮次。`
+      : `停止 ${id.slice(-8)} 失败，请到网页端处理。`
+  }
   if (ids.length === 0) return '当前没有值守会话在运行，无需停止。'
   // Stopping the wrong task is worse than asking again, so an ambiguous target
   // is refused instead of guessed.

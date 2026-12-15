@@ -51,6 +51,40 @@ export function createApprovalResponder({
     const sessionId = String(req.agent?.session?.id ?? '')
     if (!shouldHandle(sessionId)) return next()
 
+    const requestId = `a:${sessionId}:${String(req.callId ?? Date.now())}`
+    const args = await lookupArgs(req.callId, sessionId, req.toolName)
+    logger?.info?.(`approval request session=${sessionId} tool=${req.toolName} callId=${String(req.callId)} args=${args === undefined ? 'missing' : 'found'}`)
+
+    // A pattern the user pre-approved needs no card at all; log the match so an
+    // over-broad pattern is discoverable after the fact.
+    const safeHit = matchesSafeCommand({ toolName: req.toolName, args }, config?.safeCommands)
+    if (safeHit !== undefined) {
+      logger?.info?.(`approval auto-allowed by safeCommands /${safeHit}/ session=${sessionId} tool=${req.toolName}`)
+      return 'allowed-once'
+    }
+
+    // The card carries one bounded command excerpt. The previous design pushed the
+    // remainder as 「审批参数续 N」 messages, which turned a single decision into up
+    // to four chat messages — the noise this rewrite removes. The完整参数 remains
+    // available on the web session page, which the card points at.
+    const argsChars = Math.max(80, Number(config?.approvalArgsChars) || 800)
+
+    const label = describeSession === undefined ? sessionLabel({ sessionId }) : await describeSession(sessionId)
+    const reasonEvidence = typeof req.reason === 'string' ? req.reason.trim() : ''
+    if (args === undefined && reasonEvidence.length < 16 && config?.unknownArgsPolicy !== 'ask') {
+      logger?.warn?.('approval arguments unavailable; auto-rejected')
+      await safeSend(bridge, renderReceipt({
+        action: '未生效',
+        label,
+        reason: reasonEvidence === ''
+          ? `读不到 ${req.toolName} 的命令参数，已按拒绝处理（不做盲批）`
+          : `读不到命令参数；按原因判断：${reasonEvidence}`,
+        next: '需要时请在网页重试这次调用',
+      }), relayKey('ab', requestId))
+      notices?.push({ id: requestId, requestId, kind: 'approval', sessionId, title: label, preview: `${req.toolName} 自动拒绝`, state: 'done', note: 'auto-rejected' })
+      return 'rejected'
+    }
+
     // Native first: an approval card in the web is the fastest path when someone
     // is at the computer; Feishu only takes over when nobody answers in time.
     const native = beginNative?.(next)
@@ -74,39 +108,6 @@ export function createApprovalResponder({
       if (!nativeUsable) return { kind: 'feishu', value: await promise }
       return Promise.race([promise.then(value => ({ kind: 'feishu', value })), native])
     }
-    const requestId = `a:${sessionId}:${String(req.callId ?? Date.now())}`
-    const args = await lookupArgs(req.callId, sessionId, req.toolName)
-    logger?.info?.(`approval request session=${sessionId} tool=${req.toolName} callId=${String(req.callId)} args=${args === undefined ? 'missing' : 'found'}`)
-
-    // A pattern the user pre-approved needs no card at all; log the match so an
-    // over-broad pattern is discoverable after the fact.
-    const safeHit = matchesSafeCommand({ toolName: req.toolName, args }, config?.safeCommands)
-    if (safeHit !== undefined) {
-      logger?.info?.(`approval auto-allowed by safeCommands /${safeHit}/ session=${sessionId} tool=${req.toolName}`)
-      return 'allowed-once'
-    }
-
-    // The card carries one bounded command excerpt. The previous design pushed the
-    // remainder as 「审批参数续 N」 messages, which turned a single decision into up
-    // to four chat messages — the noise this rewrite removes. The完整参数 remains
-    // available on the web session page, which the card points at.
-    const argsChars = Math.max(80, Number(config?.approvalArgsChars) || 500)
-
-    const label = describeSession === undefined ? sessionLabel({ sessionId }) : await describeSession(sessionId)
-    const reasonEvidence = typeof req.reason === 'string' ? req.reason.trim() : ''
-      if (args === undefined && reasonEvidence.length < 16 && config?.unknownArgsPolicy !== 'ask') {
-      logger?.warn?.('approval arguments unavailable; auto-rejected')
-      await safeSend(bridge, renderReceipt({
-        action: '未生效',
-        label,
-        reason: reasonEvidence === ''
-          ? `读不到 ${req.toolName} 的命令参数，已按拒绝处理（不做盲批）`
-          : `读不到命令参数；按原因判断：${reasonEvidence}`,
-        next: '需要时请在网页重试这次调用',
-      }), relayKey('ab', requestId))
-      notices?.push({ id: requestId, requestId, kind: 'approval', sessionId, title: label, preview: `${req.toolName} 自动拒绝`, state: 'done', note: 'auto-rejected' })
-      return 'rejected'
-    }
 
     const notice = notices?.push({
       id: requestId,
@@ -129,37 +130,50 @@ export function createApprovalResponder({
       await state.setRequestState(requestId, 'expired')
       return 'cancelled'
     }
-    const feishuWait = waitForApproval({ requestId, sessionId, messageId, signal: req.signal })
-    const outcome = await raceNative(feishuWait)
+    const waitAbort = new AbortController()
+    const onRequestAbort = () => waitAbort.abort()
+    if (req.signal?.aborted === true) waitAbort.abort()
+    else req.signal?.addEventListener('abort', onRequestAbort, { once: true })
+    const feishuWait = waitForApproval({ requestId, sessionId, messageId, signal: waitAbort.signal })
     let decision
     let decisionMessageId
-    if (outcome.kind === 'feishu') {
-      const settled = normalizeDecision(outcome.value)
-      decision = settled.decision
-      decisionMessageId = settled.messageId
-    } else if (SETTLED_DECISIONS.has(outcome.value)) {
-      // A human decided on the web, or the request was withdrawn; retire the phone
-      // card so nobody answers twice.
-      const cancelled = outcome.value === 'cancelled'
-      if (!cancelled && messageId !== undefined) {
-        await safeSend(bridge, renderReceipt({
-          action: '已处理',
-          label,
-          reason: '这条已在网页处理',
-          next: '无需在飞书重复回复',
-        }), relayKey('an', `${requestId}:web`))
+    try {
+      let outcome = await raceNative(feishuWait)
+      if (outcome.kind === 'gone') {
+        nativeUsable = false
+        outcome = await raceNative(feishuWait)
       }
-      await state.setRequestState(requestId, cancelled ? 'cancelled' : 'answered')
-      notices?.complete(requestId, cancelled ? 'expired' : 'done')
-      logger?.info?.(`approval settled on the web = ${outcome.value}`)
-      return outcome.value
-    } else {
-      // The web answerer gave up while we were racing it. Feishu is the only path
-      // left, so wait on it alone rather than expiring the request immediately.
-      logger?.info?.(`web could not answer the approval (${String(outcome.value)}); waiting on Feishu`)
-      const settled = normalizeDecision(await feishuWait)
-      decision = settled.decision
-      decisionMessageId = settled.messageId
+      if (outcome.kind === 'feishu') {
+        const settled = normalizeDecision(outcome.value)
+        decision = settled.decision
+        decisionMessageId = settled.messageId
+      } else if (SETTLED_DECISIONS.has(outcome.value)) {
+        // A human decided on the web, or the request was withdrawn; retire the phone
+        // card so nobody answers twice.
+        const cancelled = outcome.value === 'cancelled'
+        if (!cancelled && messageId !== undefined) {
+          await safeSend(bridge, renderReceipt({
+            action: '已处理',
+            label,
+            reason: '这条已在网页处理',
+            next: '无需在飞书重复回复',
+          }), relayKey('an', `${requestId}:web`))
+        }
+        await state.setRequestState(requestId, cancelled ? 'cancelled' : 'answered')
+        notices?.complete(requestId, cancelled ? 'expired' : 'done')
+        logger?.info?.(`approval settled on the web = ${outcome.value}`)
+        return outcome.value
+      } else {
+        // The web answerer gave up while we were racing it. Feishu is the only path
+        // left, so wait on it alone rather than expiring the request immediately.
+        logger?.info?.(`web could not answer the approval (${String(outcome.value)}); waiting on Feishu`)
+        const settled = normalizeDecision(await feishuWait)
+        decision = settled.decision
+        decisionMessageId = settled.messageId
+      }
+    } finally {
+      waitAbort.abort()
+      req.signal?.removeEventListener('abort', onRequestAbort)
     }
     logger?.info?.(`approval decision ${requestId} = ${String(decision)}`)
     if (decision === 'approve' || decision === 'reject') {
@@ -205,7 +219,7 @@ export function renderApproval(req, args, label, argsChars = 800) {
     label,
     command,
     risk: req.reason,
-    argsChars: Math.max(80, Number(argsChars) || 500),
+    argsChars: Math.max(80, Number(argsChars) || 800),
   })
 }
 

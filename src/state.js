@@ -37,8 +37,8 @@ export function createStateStore({
     },
     async save() {
       mkdirSync(dir, { recursive: true })
-      pruneRequests(data, keepMs)
-      pruneOutbound(data, keepMs)
+      pruneRequests(data, keepMs, now())
+      pruneOutbound(data, keepMs, now())
       const tmp = `${file}.tmp`
       writeFileSync(tmp, JSON.stringify(data))
       renameSync(tmp, file)
@@ -128,7 +128,8 @@ export function createStateStore({
     async setChatId(value) {
       const next = String(value ?? '').trim()
       // Sending repeats this on every message, so only a real change touches the file.
-      if (next === '' || next === data.chatId) return
+      // An empty string is a real change after logout or an app switch.
+      if (next === data.chatId) return
       data.chatId = next
       await store.save()
     },
@@ -158,11 +159,10 @@ function pruneCursor(data, keep = 500) {
   for (const id of ids.slice(0, ids.length - keep)) delete data.cursor[id]
 }
 
-function pruneRequests(data, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
-  const now = Date.now()
+function pruneRequests(data, maxAgeMs = 7 * 24 * 60 * 60 * 1000, nowMs = Date.now()) {
   for (const [requestId, request] of Object.entries(data.requests ?? {})) {
-    const at = typeof request?.at === 'number' ? request.at : now
-    if (now - at > maxAgeMs) delete data.requests[requestId]
+    const at = typeof request?.at === 'number' ? request.at : nowMs
+    if (nowMs - at > maxAgeMs) delete data.requests[requestId]
   }
 }
 
@@ -172,12 +172,11 @@ function pruneRequests(data, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
  * Without this the map grows for every card the relay ever sent, in a file read on
  * every start.
  */
-function pruneOutbound(data, maxAgeMs) {
+function pruneOutbound(data, maxAgeMs, nowMs = Date.now()) {
   const outbound = data.outbound
   if (outbound === undefined || outbound === null) return
-  const now = Date.now()
   for (const [messageId, record] of Object.entries(outbound)) {
-    if (now - Number(record?.at) > maxAgeMs) delete outbound[messageId]
+    if (nowMs - Number(record?.at) > maxAgeMs) delete outbound[messageId]
   }
 }
 

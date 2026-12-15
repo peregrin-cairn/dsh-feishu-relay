@@ -176,3 +176,19 @@ test('超长参数只发一张卡：正文被截断，不再逐条续发参数�
   assert.ok(commandLine.length <= 130, String(commandLine.length))
   assert.ok(commandLine.endsWith('…'), commandLine)
 })
+
+test('safeCommands 命中时不启动 native 回答器', async () => {
+  let nativeCalls = 0
+  const responder = createApprovalResponder({
+    shouldHandle: () => true,
+    bridge: { send: async () => ({ data: { message_id: 'om_1' } }) },
+    state: store(),
+    config: { safeCommands: ['git status'] },
+    lookupArgs: async () => '{"command":"git status"}',
+    beginNative: () => { nativeCalls += 1; return Promise.resolve('allowed-once') },
+    firstOfNative: async () => ({ kind: 'native', value: 'allowed-once' }),
+    waitForApproval: async () => 'reject',
+  })
+  assert.equal(await responder({ agent, toolName: 'pwsh', callId: 'c1' }, async () => 'ask'), 'allowed-once')
+  assert.equal(nativeCalls, 0)
+})
