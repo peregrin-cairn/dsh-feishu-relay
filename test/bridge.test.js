@@ -160,3 +160,69 @@ test('restart 后旧 handle 结束不会再次 spawn', async () => {
   assert.equal(spawned.length, 2)
   bridge.stop()
 })
+
+test('interactiveCards 开启时同时启动文本与卡片两个事件消费者', () => {
+  const args = []
+  const subprocess = {
+    spawn: ({ argv }) => {
+      args.push(argv)
+      return { stdout: { on: () => {} }, stderr: { on: () => {} }, terminate: () => {}, done: new Promise(() => {}) }
+    },
+  }
+  const bridge = createFeishuBridge({
+    subprocess, config: { larkCli: 'lark-cli', ownerOpenId: 'ou_example', interactiveCards: true },
+  })
+  bridge.start()
+  const keys = args.map(argv => argv[3])
+  assert.deepEqual(keys.sort(), ['card.action.trigger', 'im.message.receive_v1'])
+  bridge.stop()
+})
+
+test('两个消费者都 ready 后 bridge 才 ready', () => {
+  const children = []
+  const subprocess = {
+    spawn: () => {
+      const child = { stderrHandlers: [], stdout: { on: () => {} }, terminate: () => {}, done: new Promise(() => {}) }
+      child.stderr = { on: (_e, fn) => child.stderrHandlers.push(fn) }
+      children.push(child)
+      return child
+    },
+  }
+  const bridge = createFeishuBridge({
+    subprocess, config: { larkCli: 'lark-cli', ownerOpenId: 'ou_example', interactiveCards: true },
+  })
+  bridge.start()
+  for (const handler of children[0].stderrHandlers) handler('[event] ready event_key=im.message.receive_v1\n')
+  assert.equal(bridge.isReady(), false)
+  for (const handler of children[1].stderrHandlers) handler('[event] ready event_key=card.action.trigger\n')
+  assert.equal(bridge.isReady(), true)
+  bridge.stop()
+})
+
+test('sendCard 使用 interactive 内容；updateCard 用临时文件并清理', async () => {
+  const calls = []
+  const subprocess = {
+    spawn: ({ argv }) => {
+      calls.push(argv)
+      return {
+        stdout: { on: (_event, handler) => handler('{"data":{}}') },
+        stderr: { on: () => {} },
+        done: Promise.resolve({ exitCode: 0 }),
+      }
+    },
+  }
+  const bridge = createFeishuBridge({
+    subprocess, config: { larkCli: 'lark-cli', ownerOpenId: 'ou_example', interactiveCards: true }, whenReady: async () => {},
+  })
+  await bridge.sendCard({ schema: '2.0' }, 'k1')
+  const send = calls.at(-1)
+  assert.ok(send.includes('--msg-type'))
+  assert.equal(send[send.indexOf('--msg-type') + 1], 'interactive')
+  assert.ok(send.includes(JSON.stringify({ schema: '2.0' })))
+  await bridge.updateCard('tok_1', { schema: '2.0' })
+  const update = calls.at(-1)
+  assert.equal(update[1], 'api')
+  assert.equal(update[2], 'POST')
+  assert.equal(update[3], '/open-apis/interactive/v1/card/update')
+  assert.ok(update[update.indexOf('--data') + 1].startsWith('@'))
+})

@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto'
+import { rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { acceptCardAction } from './cards.js'
+
 const READY_MARKER = '[event] ready event_key='
 const MAX_STDERR_CHARS = 8192
 const MAX_STDOUT_BUFFER_CHARS = 4 * 1024 * 1024
@@ -51,39 +57,61 @@ export function buildSendArgs({ userId, text, key, markdown = false }) {
   ]
 }
 
+/** argv for sending one interactive Card 2.0 message. */
+export function buildCardSendArgs({ userId, card, key }) {
+  return [
+    'im', '+messages-send',
+    '--as', 'bot',
+    '--user-id', String(userId ?? ''),
+    '--msg-type', 'interactive',
+    '--content', JSON.stringify(card ?? {}),
+    '--idempotency-key', String(key ?? ''),
+    '--json',
+  ]
+}
+
 /**
  * @param whenReady - awaited before each send; the plugin resolves its identity after
  *   loading, and a send during that window would have no recipient.
  */
 export function createFeishuBridge({ subprocess, config, logger, onEvent, whenReady, onChatId }) {
-  const argv = [config.larkCli, 'event', 'consume', 'im.message.receive_v1', '--as', 'bot']
-  let handle
-  let stopping = false
-  let ready = false
-  let failures = 0
-  let windowStart = Date.now()
-  let timer
-  let generation = 0
+  const defs = [
+    { key: 'im.message.receive_v1', kind: 'message' },
+    ...(config.interactiveCards === true ? [{ key: 'card.action.trigger', kind: 'card' }] : []),
+  ]
+  const consumers = defs.map(def => ({
+    ...def,
+    handle: undefined,
+    timer: undefined,
+    ready: false,
+    failures: 0,
+    windowStart: Date.now(),
+    generation: 0,
+  }))
 
   const log = (level, text) => {
     if (level === 'warn') logger?.warn?.(`[dsh-feishu-relay] ${text}`)
     else logger?.info?.(`[dsh-feishu-relay] ${text}`)
   }
 
-  function spawnConsumer() {
-    const myGeneration = ++generation
+  function spawnConsumer(consumer) {
+    const myGeneration = ++consumer.generation
     let stderr = ''
     let buffer = ''
     const child = subprocess.spawn({
-      argv,
+      argv: [config.larkCli, 'event', 'consume', consumer.key, '--as', 'bot'],
       cwd: config.cwd,
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
       graceMs: 5000,
     })
-    handle = child
+    consumer.handle = child
     child.stderr?.on('data', (chunk) => {
       stderr = `${stderr}${chunk.toString()}`.slice(-MAX_STDERR_CHARS)
-      if (!ready && stderr.includes(READY_MARKER)) { ready = true; failures = 0; log('info', 'event channel ready') }
+      if (!consumer.ready && stderr.includes(READY_MARKER)) {
+        consumer.ready = true
+        consumer.failures = 0
+        log('info', `event channel ready (${consumer.key})`)
+      }
     })
     child.stdout?.on('data', (chunk) => {
       buffer += chunk.toString()
@@ -96,28 +124,41 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
       for (const line of lines) {
         const event = parseEventLine(line)
         if (event === null) continue
-        if (!acceptEvent(event, config)) continue
+        const accepted = consumer.kind === 'card'
+          ? acceptCardAction(event, config)
+          : acceptEvent(event, config)
+        if (!accepted) continue
         try { onEvent?.(event) } catch (error) { log('warn', `handler failed: ${String(error)}`) }
       }
     })
     child.done.then((outcome) => {
-      if (myGeneration !== generation) return
-      handle = undefined
-      ready = false
-      if (stopping) return
+      if (myGeneration !== consumer.generation) return
+      consumer.handle = undefined
+      consumer.ready = false
       const now = Date.now()
-      if (myGeneration !== generation) return
-      if (now - windowStart > 60000) { failures = 0; windowStart = now }
-      failures += 1
-      if (failures > 5) { log('warn', `event channel died ${failures}x/minute; not restarting`); return }
-      const delay = Math.min(500 * 2 ** (failures - 1), 8000)
-      log('warn', `event channel exited (${String(outcome.exitCode)}); retry in ${delay}ms`)
-      timer = setTimeout(() => {
-        if (myGeneration !== generation) return
-        timer = undefined
-        spawnConsumer()
+      if (now - consumer.windowStart > 60000) { consumer.failures = 0; consumer.windowStart = now }
+      consumer.failures += 1
+      if (consumer.failures > 5) {
+        log('warn', `event channel (${consumer.key}) died ${consumer.failures}x/minute; not restarting`)
+        return
+      }
+      const delay = Math.min(500 * 2 ** (consumer.failures - 1), 8000)
+      log('warn', `event channel (${consumer.key}) exited (${String(outcome.exitCode)}); retry in ${delay}ms`)
+      consumer.timer = setTimeout(() => {
+        if (myGeneration !== consumer.generation) return
+        consumer.timer = undefined
+        spawnConsumer(consumer)
       }, delay)
     })
+  }
+
+  function stopOne(consumer) {
+    consumer.generation += 1
+    if (consumer.timer !== undefined) clearTimeout(consumer.timer)
+    consumer.timer = undefined
+    consumer.handle?.terminate()
+    consumer.handle = undefined
+    consumer.ready = false
   }
 
   /** Runs one command with no identity gate; used to read the identity itself. */
@@ -151,42 +192,34 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
     return result
   }
 
+  const allReady = () => consumers.length > 0 && consumers.every(consumer => consumer.ready)
+
   return {
-    get ready() { return ready },
-    isReady() { return ready },
+    get ready() { return allReady() },
+    isReady() { return allReady() },
     start() {
-      if (handle !== undefined || timer !== undefined) return
-      stopping = false
-      spawnConsumer()
+      for (const consumer of consumers) {
+        if (consumer.handle !== undefined || consumer.timer !== undefined) continue
+        spawnConsumer(consumer)
+      }
     },
     /**
-     * Re-opens the event channel, for a sign-in or app that changed under it.
+     * Re-opens the event channels, for a sign-in or app that changed under them.
      *
      * Each spawn re-reads the CLI configuration, so a consumer started before
      * `config init --new` would keep the previous app's credentials and go quiet.
      */
     restart() {
-      stopping = true
-      generation += 1
-      if (timer !== undefined) clearTimeout(timer)
-      timer = undefined
-      handle?.terminate()
-      handle = undefined
-      // A new app means the previous backoff budget says nothing about this one.
-      stopping = false
-      failures = 0
-      windowStart = Date.now()
-      ready = false
-      spawnConsumer()
+      for (const consumer of consumers) {
+        stopOne(consumer)
+        // A new app means the previous backoff budget says nothing about this one.
+        consumer.failures = 0
+        consumer.windowStart = Date.now()
+      }
+      for (const consumer of consumers) spawnConsumer(consumer)
     },
     stop() {
-      stopping = true
-      generation += 1
-      if (timer !== undefined) clearTimeout(timer)
-      timer = undefined
-      handle?.terminate()
-      handle = undefined
-      ready = false
+      for (const consumer of consumers) stopOne(consumer)
     },
     send(text, key) {
       return run(buildSendArgs({ userId: config.ownerOpenId, text, key }))
@@ -194,6 +227,23 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
     /** Same message rendered as a Feishu post, so links are tappable. */
     sendMarkdown(text, key) {
       return run(buildSendArgs({ userId: config.ownerOpenId, text, key, markdown: true }))
+    },
+    /** Sends an interactive Card 2.0 message to the owner. */
+    sendCard(card, key) {
+      return run(buildCardSendArgs({ userId: config.ownerOpenId, card, key }))
+    },
+    /**
+     * Replaces a card using the delayed-update token carried by card.action.trigger.
+     * The CLI reads a file for `--data` so large card JSON never hits argv limits.
+     */
+    async updateCard(token, card) {
+      const file = join(tmpdir(), `dsh-feishu-relay-card-${randomUUID()}.json`)
+      writeFileSync(file, JSON.stringify({ token, card }))
+      try {
+        return await run(['api', 'POST', '/open-apis/interactive/v1/card/update', '--as', 'bot', '--data', `@${file}`])
+      } finally {
+        try { rmSync(file, { force: true }) } catch { /* temp cleanup is best effort */ }
+      }
     },
     reply(messageId, text, key) {
       return run(['im', '+messages-reply', '--as', 'bot', '--message-id', messageId, '--text', text, '--idempotency-key', key, '--json'])

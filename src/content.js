@@ -49,6 +49,23 @@ export function withContent(bridge, {
       return bridge.sendMarkdown(text, key)
     },
     /**
+     * Sends an interactive card and still attaches workspace files referenced by
+     * its readable text (`options.text`), matching the plain-text card path.
+     */
+    async sendCard(card, key, options = {}) {
+      if (typeof bridge.sendCard !== 'function') return undefined
+      const sent = await bridge.sendCard(card, key)
+      if (options.attach === false) return sent
+      if (typeof options.text === 'string' && options.text !== '') {
+        await deliverReferenced(options.text, key)
+      }
+      return sent
+    },
+    updateCard(token, card) {
+      if (typeof bridge.updateCard !== 'function') return Promise.resolve(undefined)
+      return bridge.updateCard(token, card)
+    },
+    /**
      * Runs any lark-cli subcommand through the same subprocess transport.
      *
      * Missing here once and the daily-document path died with
