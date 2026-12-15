@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { findWorkspaceFiles, excerptOf, ATTACHMENT_LIMITS } from '../src/attachments.js'
+import { findWorkspaceFiles, ATTACHMENT_LIMITS } from '../src/attachments.js'
 
 function workspace() {
   const root = mkdtempSync(join(tmpdir(), 'relay-attach-'))
@@ -57,13 +57,20 @@ test('maxFileBytes 0 keeps the file but never attaches it', () => {
   assert.equal(found[0].attached, false)
 })
 
-test('excerpt can be disabled', () => {
+test('a workspace symlink pointing outside is refused', (t) => {
   const root = workspace()
-  assert.equal(excerptOf(join(root, 'docs', 'plan.md'), 0), undefined)
-})
-
-test('excerptOf truncates to the configured length', () => {
-  const root = workspace()
-  const excerpt = excerptOf(join(root, 'docs', 'plan.md'), 5)
-  assert.equal(excerpt, '# pla')
+  const outside = mkdtempSync(join(tmpdir(), 'relay-outside-'))
+  const secret = join(outside, 'secret.md')
+  writeFileSync(secret, 'secret')
+  try {
+    try {
+      symlinkSync(secret, join(root, 'link.md'))
+    } catch {
+      t.skip('symlink creation is not permitted in this environment')
+      return
+    }
+    assert.deepEqual(findWorkspaceFiles('看 `link.md`', root), [])
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+  }
 })

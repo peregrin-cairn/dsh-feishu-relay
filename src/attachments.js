@@ -1,10 +1,9 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 
 const FILE_PATTERN = /`([^`\s]+)`|(?:^|[\s(（])([\w./-]+\.(?:md|txt|json|ya?ml|js|mjs|cjs|ts|tsx|jsx|css|html|py|go|rs|java|sh|sql|toml|ini))(?=[\s)）,，。:：]|$)/g
 const MAX_FILES = 3
 const MAX_FILE_BYTES = 2 * 1024 * 1024
-const EXCERPT_CHARS = 1500
 
 /**
  * Paths a Feishu card mentions that this workspace can actually serve.
@@ -19,6 +18,8 @@ export function findWorkspaceFiles(text, cwd, { maxFiles = MAX_FILES, maxFileByt
   const fileLimit = Math.max(0, Math.floor(Number(maxFiles) || 0))
   const byteLimit = Math.max(0, Number(maxFileBytes) || 0)
   if (fileLimit === 0) return found
+  let realRoot
+  try { realRoot = realpathSync(cwd) } catch { realRoot = resolve(cwd) }
   for (const match of String(text ?? '').matchAll(FILE_PATTERN)) {
     const raw = (match[1] ?? match[2] ?? '').trim()
     if (raw === '' || seen.has(raw)) continue
@@ -33,6 +34,11 @@ export function findWorkspaceFiles(text, cwd, { maxFiles = MAX_FILES, maxFileByt
       const stat = statSync(absolute)
       if (!stat.isFile()) continue
       size = stat.size
+      // A symlink inside the workspace may point anywhere; validate the resolved
+      // target, not just the lexical relative path.
+      const realFile = realpathSync(absolute)
+      const insideReal = relative(realRoot, realFile)
+      if (insideReal === '' || insideReal.startsWith('..') || isAbsolute(insideReal)) continue
     } catch { continue }
     // Keep the caller's separator style: the Feishu CLI resolves this string
     // against its own cwd and both separators work there.
@@ -42,19 +48,4 @@ export function findWorkspaceFiles(text, cwd, { maxFiles = MAX_FILES, maxFileByt
   return found
 }
 
-/** First `chars` characters of a file, for the case where attaching is not possible. */
-export function excerptOf(absolute, chars = EXCERPT_CHARS) {
-  const limit = Math.max(0, Number(chars) || 0)
-  if (limit === 0) return undefined
-  try {
-    if (statSync(absolute).size > MAX_FILE_BYTES) {
-      return readFileSync(absolute, 'utf8').slice(0, limit).trimEnd()
-    }
-    const body = readFileSync(absolute, 'utf8')
-    return body.length > limit ? body.slice(0, limit).trimEnd() : body
-  } catch {
-    return undefined
-  }
-}
-
-export const ATTACHMENT_LIMITS = { MAX_FILES, MAX_FILE_BYTES, EXCERPT_CHARS }
+export const ATTACHMENT_LIMITS = { MAX_FILES, MAX_FILE_BYTES }
