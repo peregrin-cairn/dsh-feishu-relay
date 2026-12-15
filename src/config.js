@@ -45,6 +45,7 @@ const FIELDS = {
   notifyOnTurnEnd: boolean('每轮结束时推送摘要。', true),
   notifyOnError: boolean('出现错误时推送。', true),
   attachFiles: boolean('把卡片里引用的工作区文件作为附件发到飞书。隐私相关。', true),
+  interactiveCards: boolean('审批与单选提问发交互卡片按钮（需在飞书开发者后台开启 card.action.trigger 回调配置）；关闭后回退纯文本卡与引用回复。', true),
   approvalTimeoutMs: number('审批等待超时（毫秒）。', 1000, 86_400_000, 600_000),
   nativeTimeoutMs: number('原生卡片等待上限（毫秒）。', 1000, 86_400_000, 1_800_000),
   questionTimeoutMs: number('提问等待超时（毫秒）。0 表示不限时。', 0, 86_400_000, 0),

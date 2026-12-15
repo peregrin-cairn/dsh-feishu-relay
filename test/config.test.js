@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Config, validateConfig } from '../src/config.js'
+import { Config, normalizeSettings, validateConfig } from '../src/config.js'
 
 test('an empty config validates and keeps unknown keys', () => {
   const result = validateConfig({ custom: 1 })
@@ -112,4 +112,11 @@ test('已删除的 attachFullArgs 不再被当成已知字段校验，但也不�
   // fail validation (validateConfig only checks known keys, and keeps the rest).
   const result = validateConfig({ attachFullArgs: 'nonsense' })
   assert.deepEqual(result, { value: { attachFullArgs: 'nonsense' } })
+})
+
+test('interactiveCards 默认开启且可关闭', () => {
+  assert.equal(Config.dict.interactiveCards.type, 'boolean')
+  assert.equal(Config.dict.interactiveCards.meta.default, true)
+  assert.equal(normalizeSettings({}).interactiveCards, true)
+  assert.equal(normalizeSettings({ interactiveCards: false }).interactiveCards, false)
 })
