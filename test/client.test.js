@@ -41,3 +41,10 @@ test('the panel keeps the reader place while rows are prepended', () => {
   assert.ok(/fromEnd/.test(source))
   assert.ok(/node\.scrollTop = node\.scrollHeight - node\.clientHeight - fromEnd\.current/.test(source))
 })
+
+test('the client keeps server-provided poll/toast settings and guards polling', () => {
+  assert.match(source, /webPollMs:\s*Number\(body\?\.webPollMs\)/)
+  assert.match(source, /webToastMs:\s*Number\(body\?\.webToastMs\)/)
+  assert.match(source, /AbortController/)
+  assert.match(source, /if \(active !== null\) return active/)
+})

@@ -102,7 +102,7 @@ window.__ModuleLoader__.load({
       let announced = new Set()
       let failures = 0
       let failingSince = 0
-      let inFlight = 0
+      let active = null
       let disposed = false
       const toasts = []
       const listeners = new Set()
@@ -157,57 +157,68 @@ window.__ModuleLoader__.load({
 
       async function refresh() {
         if (disposed) return
-        // Two pollers can overlap (interval + visibilitychange); only the newest
-        // response may write, and the older one is dropped by the sequence check.
-        inFlight += 1
-        const sequence = inFlight
-        try {
-          const response = await fetch(ROUTE, {
-            credentials: 'same-origin',
-            headers: { accept: 'application/json' },
-          })
-          if (!response.ok) throw new Error(`HTTP ${response.status}`)
-          const body = await response.json()
-          if (sequence !== inFlight) return
-          const next = {
-            rev: Number(body?.rev) || 0,
-            notices: Array.isArray(body?.notices) ? body.notices : [],
-            watching: Array.isArray(body?.watching) ? body.watching.map(String) : [],
-            channel: body?.channel === 'ready' ? 'ready' : 'down',
-            approvalTimeoutMs: Number(body?.approvalTimeoutMs) > 0 ? Number(body.approvalTimeoutMs) : 600000,
-          }
-          failures = 0
-          failingSince = 0
-          // A plugin reload restarts the host revision counter at zero; without
-          // this reset every later request would sit below the old watermark and
-          // never raise a toast.
-          if (lastSeenRev >= 0 && next.rev < lastSeenRev) {
-            lastSeenRev = next.rev
-            announced = new Set(next.notices.map(notice => notice.id))
-          }
-          if (lastSeenRev < 0) {
-            // First frame: hydrate the status bar only, never replay old toasts.
-            lastSeenRev = next.rev
-            for (const notice of next.notices) announced.add(notice.id)
-          } else {
-            for (const notice of next.notices) {
-              if (notice.rev <= lastSeenRev) continue
-              if (notice.state !== 'pending') continue
-              if (notice.kind !== 'question' && notice.kind !== 'approval') continue
-              if (announced.has(notice.id)) continue
-              announced.add(notice.id)
-              toasts.push({ id: notice.id, kind: notice.kind, title: notice.title, preview: notice.preview })
-              while (toasts.length > MAX_TOASTS) toasts.shift()
+        if (active !== null) return active
+        active = (async () => {
+          const controller = new AbortController()
+          const timeout = setTimeout(() => controller.abort(), 10000)
+          try {
+            const response = await fetch(ROUTE, {
+              credentials: 'same-origin',
+              headers: { accept: 'application/json' },
+              signal: controller.signal,
+            })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const body = await response.json()
+            if (disposed) return
+            const next = {
+              rev: Number(body?.rev) || 0,
+              notices: Array.isArray(body?.notices) ? body.notices : [],
+              watching: Array.isArray(body?.watching) ? body.watching.map(String) : [],
+              channel: body?.channel === 'ready' ? 'ready' : 'down',
+              approvalTimeoutMs: Number(body?.approvalTimeoutMs) > 0 ? Number(body.approvalTimeoutMs) : 600000,
+              webPollMs: Number(body?.webPollMs) > 0 ? Number(body.webPollMs) : POLL_MS,
+              webToastMs: Number(body?.webToastMs) > 0 ? Number(body.webToastMs) : TOAST_MS,
             }
-            lastSeenRev = Math.max(lastSeenRev, next.rev)
+            failures = 0
+            failingSince = 0
+            // A plugin reload restarts the host revision counter at zero; without
+            // this reset every later request would sit below the old watermark and
+            // never raise a toast.
+            if (lastSeenRev >= 0 && next.rev < lastSeenRev) {
+              lastSeenRev = next.rev
+              announced = new Set(next.notices.map(notice => notice.id))
+            }
+            if (lastSeenRev < 0) {
+              // First frame: hydrate the status bar only, never replay old toasts.
+              lastSeenRev = next.rev
+              for (const notice of next.notices) announced.add(notice.id)
+            } else {
+              for (const notice of next.notices) {
+                if (notice.rev <= lastSeenRev) continue
+                if (notice.state !== 'pending') continue
+                if (notice.kind !== 'question' && notice.kind !== 'approval') continue
+                if (announced.has(notice.id)) continue
+                announced.add(notice.id)
+                toasts.push({ id: notice.id, kind: notice.kind, title: notice.title, preview: notice.preview })
+                while (toasts.length > MAX_TOASTS) toasts.shift()
+              }
+              lastSeenRev = Math.max(lastSeenRev, next.rev)
+            }
+            data = next
+            emit()
+          } catch {
+            if (disposed) return
+            failures += 1
+            if (failingSince === 0) failingSince = Date.now()
+            emit()
+          } finally {
+            clearTimeout(timeout)
           }
-          data = next
-          emit()
-        } catch {
-          if (sequence !== inFlight) return
-          failures += 1
-          if (failingSince === 0) failingSince = Date.now()
-          emit()
+        })()
+        try {
+          await active
+        } finally {
+          active = null
         }
       }
 
@@ -337,16 +348,17 @@ window.__ModuleLoader__.load({
       const { data, failures, failingSince, panel } = useStore(store)
       const triggerRef = React.useRef(null)
       const [, tick] = React.useState(0)
-      React.useEffect(() => {
-        const timer = setInterval(() => tick(value => value + 1), 1000)
-        return () => clearInterval(timer)
-      }, [])
       const open = panel.open && panel.sessionId === sessionId
 
       const watched = data.watching.indexOf(sessionId) >= 0
       const mine = data.notices.filter(item => item.sessionId === sessionId)
       const waiting = mine.filter(item =>
         item.state === 'pending' && (item.kind === 'question' || item.kind === 'approval'))
+      React.useEffect(() => {
+        if (waiting.length === 0) return undefined
+        const timer = setInterval(() => tick(value => value + 1), 1000)
+        return () => clearInterval(timer)
+      }, [waiting.length > 0])
       const elsewhere = data.notices.filter(item =>
         item.sessionId !== sessionId
         && item.state === 'pending'

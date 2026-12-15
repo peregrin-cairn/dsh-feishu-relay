@@ -87,7 +87,7 @@ test('小节结构：时间标题 + 元信息 + 要点 + 待办 + 正文，层�
     body: '普通段落。',
   })
   const lines = section.split('\n')
-  assert.equal(lines[0], '## 06:42:30')
+  assert.equal(lines[0], '## 2026-12-06 06:42:30')
   assert.ok(section.includes('耗时 12m34s ｜ 工具 47 次 ｜ 文件 9'), section)
   assert.ok(section.includes('**要点**'), section)
   assert.ok(/^1\. 修掉了越权问题$/m.test(section), section)
@@ -141,7 +141,8 @@ test('没有文档时创建并返回链接；创建失败返回 undefined 而不
     section: '## 06:42\n- ok',
   })
   assert.deepEqual(created, { token: 'doccn9', url: 'https://x/docx/doccn9', appended: false })
-  assert.equal(calls.length, 1)
+  // create + one best-effort fetch for the section anchor
+  assert.equal(calls.length, 2)
 
   const failed = await publishTurnSection({
     runCli: async () => { throw new Error('quota') },
@@ -285,9 +286,9 @@ test('标题对齐不动代码块里的井号', () => {
   assert.ok(out.includes('# 代码里的'), out)
 })
 
-test('小节标题只有时间，传进来的轮次号不再出现', () => {
+test('session 小节标题保留完整日期时间，传进来的轮次号不再出现', () => {
   const section = sectionMarkdown({ at: '2026-12-06 15:30:42', round: 7, body: '正文。' })
-  assert.equal(section.split('\n')[0], '## 15:30:42')
+  assert.equal(section.split('\n')[0], '## 2026-12-06 15:30:42')
   assert.ok(!section.includes('第 7 轮'), section)
   assert.ok(!section.includes('轮'), section.split('\n')[0])
 })

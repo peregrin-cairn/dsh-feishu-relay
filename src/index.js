@@ -6,31 +6,21 @@ import { createStateStore } from './state.js'
 import { createQuestionResponder } from './questions.js'
 import { createApprovalResponder } from './approvals.js'
 import { createNotifier } from './notifier.js'
-import { createInbound } from './commands.js'
+import { createInbound, isRelayDirective } from './commands.js'
 import { relayKey } from './keys.js'
 import { createNoticeCenter, registerNoticeRoute } from './notice-center.js'
 import { createSessionLookup } from './sessions.js'
 import { withContent } from './content.js'
-import { findWorkspaceFiles } from './attachments.js'
 import { resolveLarkCli } from './lark-cli.js'
 import { renderWatchNotice } from './watch-notice.js'
 import { createIdentityGate, createSignInWatcher, describeIdentity, resolveOwner } from './identity.js'
-import { PREFIX, dropNarration, renderFailure, renderTurnEnd, sessionLabel, tailClamp } from './format.js'
+import { PREFIX, renderFailure, renderTurnEnd, sessionLabel } from './format.js'
 import { SUMMARY_SYSTEM_PROMPT, buildSummaryPrompt, summarizeTurn } from './summarize.js'
-import {
-  buildSearchArgs,
-  dailyDocTitle,
-  localClock,
-  localStamp,
-  sessionDocTitle,
-  shouldRoll,
-  localDate,
-  pickDocByTitle,
-  publishTurnSection,
-  questionSection,
-  sectionMarkdown,
-} from './docs.js'
-import { Config } from './config.js'
+import { localClock, localDate } from './docs.js'
+import { Config, normalizeSettings } from './config.js'
+import { createDocPublisher } from './doc-publisher.js'
+import { createSessionReader } from './session-reader.js'
+import { createRelayCommand } from './relay-command.js'
 
 /** Where `@deepseek-ai/dsh-feishu` may have installed lark-cli, most specific first. */
 function cliAnchors(ctx) {
@@ -49,7 +39,7 @@ export const inject = ['subprocess', 'sessionController']
 export { Config }
 
 export function apply(ctx, config = {}) {
-  const settings = { ...config }
+  const settings = normalizeSettings(config)
   // `larkCli` is optional: follow the layout @deepseek-ai/dsh-feishu produces so a
   // profile that bundles it needs no path configuration.
   const resolved = resolveLarkCli({ configured: settings.larkCli, anchors: cliAnchors(ctx) })
@@ -60,19 +50,23 @@ export function apply(ctx, config = {}) {
   }
   settings.larkCli = resolved.path
 
-  const stateDir = settings.stateDir ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-feishu-relay')
+  const defaultStateDir = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-feishu-relay')
+  const configuredStateDir = typeof settings.stateDir === 'string' ? settings.stateDir.trim() : ''
+  const stateDir = configuredStateDir === '' ? defaultStateDir : configuredStateDir
   const state = createStateStore({
     dir: stateDir,
     retentionMs: Number(settings.requestRetentionMs) || 7 * 24 * 60 * 60 * 1000,
   })
   const logger = createFileLogger(ctx.logger, stateDir)
   logger.info(`lark-cli resolved (${resolved.source}) -> ${resolved.path}`)
-  const notices = createNoticeCenter({ limit: settings.webNoticeLimit ?? 50 })
+  const notices = createNoticeCenter({ limit: settings.webNoticeLimit })
   /** Session ids whose turn is running; drives `/relay progress` and `/relay stop`. */
   const runningSessions = new Set()
   const waits = new Map()
   const abort = () => new AbortController().signal
   const sessionsApi = () => ctx.sessionController
+  /** Cleared whenever the plugin cannot safely act (signed out, lock lost, disposed). */
+  let ready = false
 
   const hasLiveClient = () => {
     try { return ctx.get('typertGateway')?.hasLiveClient?.() === true } catch { return false }
@@ -81,10 +75,8 @@ export function apply(ctx, config = {}) {
   const sessionLookup = createSessionLookup({ sessionController: sessionsApi(), signal: abort })
   const listSessions = sessionLookup.list
   const describeSession = sessionLookup.describe
-  /** When each session's current turn started, for the `12m34s` line. */
+  /** When each session's current turn started, for the folded duration line. */
   const turnStart = new Map()
-  /** One document per session per day; `date` guards the rollover. */
-  const docCache = new Map()
 
   // `shouldHandle` runs inside a synchronous waterfall listener, so session
   // origins come from a cache refreshed in the background.
@@ -98,6 +90,10 @@ export function apply(ctx, config = {}) {
   }
 
   const shouldHandle = (sessionId) => {
+    // While the plugin is not fully started (signed out, lock conflict, disposed)
+    // leave the request to the host's native flow instead of hanging on a gate that
+    // will never resolve.
+    if (!ready) return false
     try { if (state.isWatched(String(sessionId))) return true } catch { /* state not loaded yet */ }
     // Subagent sessions never get their own Feishu card: their parent reports the
     // turn anyway, and a timeout there would silently kill a child task.
@@ -112,9 +108,7 @@ export function apply(ctx, config = {}) {
   // in the browser answers approvals in seconds, so an immediate push duplicates
   // every one of them. The default here stays 0 for questions' sake; the shipped
   // profile sets a grace window so an attended approval is answered once.
-  const fallbackDelayMs = settings.fallbackDelayMs === undefined
-    ? 0
-    : Math.max(0, Number(settings.fallbackDelayMs) || 0)
+  const fallbackDelayMs = Math.max(0, Number(settings.fallbackDelayMs) || 0)
   const nativeHardCapMs = Math.max(fallbackDelayMs, Number(settings.nativeTimeoutMs) || 1800000)
 
   /**
@@ -149,33 +143,41 @@ export function apply(ctx, config = {}) {
   }
 
   let inbound
-  const workdir = settings.cwd ?? process.cwd()
+  const configuredCwd = typeof settings.cwd === 'string' ? settings.cwd.trim() : ''
+  const workdir = configuredCwd === '' ? process.cwd() : configuredCwd
   // The owner is resolved after the CLI is reachable, and sends wait on it: a turn
   // that ends in that window would otherwise go out with no recipient.
-  const identity = createIdentityGate()
+  const gate = createIdentityGate()
   const bridgeConfig = { ...settings, cwd: workdir }
   const bridge = withContent(createFeishuBridge({
     subprocess: ctx.subprocess,
     config: bridgeConfig,
     logger,
-    whenReady: () => identity.promise,
+    whenReady: () => gate.wait(),
     // Remember the conversation the bot actually uses, so the audit scripts can read
     // the same thread without anyone configuring its id.
     onChatId: (chatId) => { void state.setChatId(chatId).catch(() => {}) },
     onEvent: (event) => {
       if (settleWaiter(event)) return
-      void inbound?.(event, undefined)
+      if (inbound !== undefined) {
+        Promise.resolve(inbound(event, undefined)).catch((error) => {
+          logger.warn(`inbound handler failed: ${String(error)}`)
+        })
+      }
     },
   }), {
     cwd: workdir,
     logger,
     attach: settings.attachFiles !== false,
-    maxFiles: Number(settings.attachMaxFiles) || 3,
-    maxFileBytes: Number(settings.attachMaxFileBytes) || 2 * 1024 * 1024,
-    excerptChars: Number(settings.attachExcerptChars) || 1500,
+    maxFiles: settings.attachMaxFiles,
+    maxFileBytes: settings.attachMaxFileBytes,
   })
 
   function settleWaiter(event) {
+    const content = String(event.content ?? '').trim()
+    // Phone commands and `!!` instructions always reach the inbound handler; they
+    // must not be swallowed as an answer to an unquoted pending question.
+    if (isRelayDirective(content)) return false
     const quoted = event.reply_to ?? event.root_id
     // Carry the person's own message id so the answer receipt can reply to it.
     const answer = { text: event.content, messageId: String(event.message_id ?? '') || undefined }
@@ -188,7 +190,7 @@ export function apply(ctx, config = {}) {
             quoted,
             '这是前面那道题的卡片，请引用最新那条提问来回答。',
             relayKey('qw', `${requestId}:${quoted}`),
-          )
+          ).catch(() => {})
           return true
         }
         waits.delete(requestId)
@@ -218,29 +220,7 @@ export function apply(ctx, config = {}) {
      * answerable on a phone — `session-code-review`'s phase-2 confirmation asks
      * about a summary the person cannot see there.
      */
-    contextTail: async (sessionId) => {
-      const limit = Number(settings.backgroundChars) === 0
-        ? 0
-        : Number(settings.backgroundChars) || 1200
-      if (limit <= 0) return undefined
-      const segments = await readBackground(sessionId)
-      if (segments.length === 0) return undefined
-      // The assistant text is what the question is usually built on, so it keeps
-      // the largest share; the tool result and the user's own line follow.
-      const shares = [0.6, 0.25, 0.15]
-      return segments.map((segment, index) => {
-        // Drop the narration first: what is left is what the question is about.
-        const clean = dropNarration(segment.text)
-        if (clean === '') return undefined
-        const cap = Math.max(120, Math.floor(limit * (shares[index] ?? 0.15)))
-        // Keep the tail: the reason for a question is written right before it, while
-        // the opening of the turn is usually still the reader's own request restated.
-        // Cut at a sentence boundary, because a character cut starts mid-word and
-        // leaves a code span's backtick dangling.
-        const text = clean.length > cap ? `…${tailClamp(clean, cap - 1)}` : clean
-        return `［${segment.source}］${text}`
-      }).filter((segment) => segment !== undefined).join('\n\n')
-    },
+    contextTail: (sessionId) => reader.contextTail(sessionId),
     waitForAnswer: ({ requestId, feishuMessageIds, currentMessageId, signal }) => new Promise((resolve) => {
       const waiter = { messageIds: [...feishuMessageIds], currentMessageId, allowUnquoted: true, resolve }
       waits.set(requestId, waiter)
@@ -250,39 +230,9 @@ export function apply(ctx, config = {}) {
     }),
   })
 
-  const lookupArgs = async (callId, sessionId, toolName) => {
-    try {
-      const page = await sessionsApi().events({
-        address: { kind: 'session', sessionId },
-        maxMessages: 120,
-      }, abort())
-      const events = (page.records ?? []).map(record => record.event).filter(event => event !== undefined)
-      const results = new Set(events
-        .filter(event => event.type === 'tool/result')
-        .map(event => String(event.data?.callId)))
-      if (callId !== undefined) {
-        const hit = events.find(event =>
-          event.type === 'tool/call' && String(event.data?.callId) === String(callId))
-        if (typeof hit?.data?.arguments === 'string') return hit.data.arguments
-      }
-      const pending = events.filter(event =>
-        event.type === 'tool/call'
-        && !results.has(String(event.data?.callId))
-        && (toolName === undefined || event.data?.name === toolName))
-      // Only an unambiguous candidate may stand in for a missing callId: with two
-      // parallel calls the newest one is not necessarily the one being approved,
-      // and rendering its arguments would describe a command the card cannot know.
-      if (pending.length !== 1) return undefined
-      const only = pending[0]
-      return typeof only?.data?.arguments === 'string' ? only.data.arguments : undefined
-    } catch (error) {
-      logger.warn(`approval argument lookup failed: ${String(error)}`)
-      return undefined
-    }
-  }
-
   const approvalResponder = createApprovalResponder({
-    bridge, state, config: settings, shouldHandle, lookupArgs, logger, describeSession, notices,
+    bridge, state, config: settings, shouldHandle, lookupArgs: (callId, sessionId, toolName) => reader.lookupArgs(callId, sessionId, toolName),
+    logger, describeSession, notices,
     beginNative, firstOfNative, nativeHardCapMs,
     waitForApproval: ({ requestId, messageId, signal }) => new Promise((resolve) => {
       let idleTimer
@@ -342,43 +292,16 @@ export function apply(ctx, config = {}) {
     return sessionLabel({ title, sessionId: id })
   }
 
-  /**
-   * One turn's text plus the counters the status line shows.
-   *
-   * Reads the same event page the old raw-tail path used, so the switch to a
-   * summary changed what is *sent*, not where it comes from.
-   */
-  async function readTurn(sessionId) {
-    try {
-      const page = await sessionsApi().events({ address: { kind: 'session', sessionId }, maxMessages: 40 }, abort())
-      const events = (page.records ?? []).map(record => record.event).filter(event => event !== undefined)
-      const lastUser = events.findLastIndex(event => event.type === 'user/message')
-      const turn = events.slice(lastUser + 1)
-      const textOf = (content) => (content ?? [])
-        .filter(block => block?.type === 'text')
-        .map(block => block.text)
-        .join('\n')
-        .trim()
-      const body = turn
-        .filter(event => event.type === 'assistant/message')
-        .map(event => textOf(event.data?.message?.content))
-        .filter(part => part !== '')
-        .join('\n\n')
-        .trim()
-      const tools = turn.filter(event => event.type === 'tool/call').length
-      const argsText = turn
-        .filter(event => event.type === 'tool/call')
-        .map(event => String(event.data?.arguments ?? ''))
-        .join('\n')
-      let files = 0
-      try {
-        files = findWorkspaceFiles(argsText, workdir, { maxFiles: 999, maxFileBytes: 0 }).length
-      } catch { files = 0 }
-      return { body, tools, files }
-    } catch {
-      return { body: '', tools: 0, files: 0 }
-    }
-  }
+  const reader = createSessionReader({
+    sessionsApi: sessionsApi(),
+    workdir,
+    config: settings,
+    logger,
+    bridge,
+    signal: abort,
+  })
+
+  const docPublisher = createDocPublisher({ state, bridge, config: settings, logger })
 
   /**
    * Optional LLM upgrade. Any missing service, abort or malformed answer returns
@@ -417,107 +340,13 @@ export function apply(ctx, config = {}) {
   }
 
   /**
-   * Appends one section to the session's document and returns its link, or undefined.
-   *
-   * `session` keeps one document per conversation and starts a new one after
-   * `docRollAfterSections`; `daily` keeps the earlier per-day behaviour.
-   *
-   * @param build - receives the section stamp and returns that section's markdown.
-   */
-  async function appendDocSection(sessionId, label, build) {
-    const mode = settings.docMode ?? 'session'
-    if (mode === 'off') return undefined
-    const id = String(sessionId)
-    const date = localDate()
-    const perDay = mode === 'daily'
-    const shortId = id.slice(-8)
-    const record = await Promise.resolve(state.getDoc(perDay ? `${id}:${date}` : id)).catch(() => undefined)
-    const budget = Number(settings.docRollAfterSections) || 0
-    // A document that has taken its budget starts the next part on the next turn.
-    const roll = perDay ? false : shouldRoll(record?.sections ?? 0, budget)
-    const part = roll ? (Number(record?.part) || 1) + 1 : Number(record?.part) || 1
-    const title = perDay
-      ? dailyDocTitle({ sessionTitle: label, date })
-      : sessionDocTitle({ sessionTitle: label, shortId, part })
-    const docKey = perDay ? `${id}:${date}` : id
-    // The title lookup is authoritative, not the record: a reload, a wiped state
-    // file or an earlier bug can leave duplicates, and only the oldest document
-    // with this exact title is the one this work should live in.
-    const found = await findDailyDoc(title)
-    const reusable = perDay ? record?.date === date : record !== undefined && !roll
-    const cached = found ?? (reusable ? record : undefined) ?? (perDay ? docCache.get(id) : undefined)
-    // Local date and clock: a session document outlives a day, so `15:30:42` alone
-    // no longer locates a section.
-    const section = build(perDay ? localClock() : localStamp())
-    const reuse = cached !== undefined
-    const published = await publishTurnSection({
-      runCli: (args) => bridge.runCli(args),
-      docToken: reuse ? cached.token : undefined,
-      docUrl: reuse ? cached.url : undefined,
-      title,
-      section,
-      folderToken: settings.docFolderToken,
-      onError: (reason) => logger.warn(`document failed for ${id}: ${reason}`),
-    })
-    if (published === undefined) {
-      logger.warn(`document unavailable for ${id}; notification goes out without a link`)
-      return undefined
-    }
-    // `sections` is what the roll decision reads; a fresh document starts at one.
-    const sections = (reuse ? Number(record?.sections ?? 0) : 0) + 1
-    const saved = { date, part, sections, token: published.token, url: published.url }
-    if (perDay) docCache.set(id, saved)
-    await Promise.resolve(state.setDoc(docKey, saved))
-      .catch((error) => logger.warn(`document record failed for ${id}: ${String(error)}`))
-    return published
-  }
-
-  /** Writes the turn's section: conclusion, points, decision and full body. */
-  async function ensureSessionDoc(sessionId, label, summary, body, metrics = {}) {
-    return appendDocSection(sessionId, label, (at) => sectionMarkdown({
-      at,
-      durationMs: metrics.durationMs,
-      tools: metrics.tools,
-      files: metrics.files,
-      points: summary.points,
-      todo: summary.todo,
-      body,
-      maxChars: Number(settings.docSectionChars) || 8000,
-    }))
-  }
-
-  /**
-   * Writes the question's own section, so the card can stay a card.
-   *
-   * The card is capped at eight lines; the reasoning behind a question usually is not.
-   * Opting out returns undefined, and the card then carries the longer background.
-   */
-  async function ensureQuestionDoc(sessionId, label, question, context) {
-    if (settings.questionDoc === false) return undefined
-    return appendDocSection(sessionId, label, (at) => questionSection({ at, question, context }))
-  }
-
-  /** Looks up today's document by title; undefined when the search fails. */
-  async function findDailyDoc(title) {
-    try {
-      const response = await bridge.runCli(buildSearchArgs({ title }))
-      const found = pickDocByTitle(response?.data?.results, title)
-      if (found === undefined) return undefined
-      return { date: localDate(), token: found.token, url: found.url }
-    } catch (error) {
-      logger.warn(`daily document lookup failed: ${String(error)}`)
-      return undefined
-    }
-  }
-
-  /**
    * Builds the turn-end (or failure) card: summary points, status counters and
    * the full-body link. Never throws — the notifier falls back to a bare header.
    */
   async function composeTurnText(sessionId, error) {
     const id = String(sessionId)
     const label = await labelOf(id)
-    const turn = await readTurn(id)
+    const turn = await reader.readTurn(id)
     const mode = settings.summaryMode ?? 'auto'
     const summary = mode === 'off'
       ? { points: [], todo: undefined, mode: 'none' }
@@ -534,12 +363,11 @@ export function apply(ctx, config = {}) {
     logger.info(`summary mode=${summary.mode} points=${summary.points.length} for ${id}`)
     const startedAt = turnStart.get(id)
     const durationMs = startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt)
-    const doc = await ensureSessionDoc(id, label, summary, turn.body, {
+    const doc = await docPublisher.ensureSessionDoc(id, label, summary, turn.body, {
       durationMs,
       tools: turn.tools,
       files: turn.files,
     }).catch(() => undefined)
-    turnStart.delete(id)
     // Prefer the deep link: Feishu restores a document to the reader's last
     // position, so a bare URL can open anywhere in a page that grows all day.
     const docUrl = doc?.anchorUrl ?? doc?.url
@@ -558,77 +386,9 @@ export function apply(ctx, config = {}) {
     bridge, state, config: settings, logger, notices,
     listSessions,
     compose: composeTurnText,
-    deliverables: async (sessionId, key) => {
-      if (settings.attachFiles === false) return
-      const page = await sessionsApi().events({ address: { kind: 'session', sessionId }, maxMessages: 40 }, abort())
-      const events = (page.records ?? []).map(record => record.event).filter(event => event !== undefined)
-      const lastUser = events.findLastIndex(event => event.type === 'user/message')
-      const argsText = events
-        .slice(lastUser + 1)
-        .filter(event => event.type === 'tool/call')
-        .map(event => String(event.data?.arguments ?? ''))
-        .join('\n')
-      if (argsText === '') return
-      const limit = Math.max(1, Math.min(3, Number(settings.attachMaxFiles) || 3))
-      const files = findWorkspaceFiles(argsText, workdir, {
-        maxFiles: limit,
-        maxFileBytes: Number(settings.attachMaxFileBytes) || 2 * 1024 * 1024,
-      }).filter(file => file.attached)
-      for (const file of files) {
-        try {
-          await bridge.sendFile(file.relative, relayKey('dl', `${key}:${file.relative}`))
-          logger?.info?.(`deliverable sent: ${file.relative}`)
-        } catch (error) {
-          logger?.warn?.(`deliverable ${file.relative} failed: ${String(error)}`)
-        }
-      }
-    },
+    deliverables: reader.deliverables,
     isWatched: (sessionId) => state.isWatched(String(sessionId)),
   })
-
-
-  /**
-   * The text a question is built on, whatever produced it.
-   *
-   * Skills and plugins differ in where they put the baseline: usually the
-   * assistant message that announces the question, sometimes a tool result (a
-   * skill script printing its findings), occasionally only the user's own
-   * message. A question card that carries none of them is unanswerable on a
-   * phone, so fall through all three.
-   */
-  async function readBackground(sessionId) {
-    const textOf = (content) => (content ?? [])
-      .filter(block => block?.type === 'text')
-      .map(block => block.text)
-      .join('\n')
-      .trim()
-    try {
-      const page = await sessionsApi().events({ address: { kind: 'session', sessionId }, maxMessages: 30 }, abort())
-      const events = (page.records ?? []).map(record => record.event).filter(event => event !== undefined)
-      const lastUser = events.findLastIndex(event => event.type === 'user/message')
-      const turn = events.slice(lastUser + 1)
-      const segments = []
-      const assistantText = turn
-        .filter(event => event.type === 'assistant/message')
-        .map(event => textOf(event.data?.message?.content))
-        .filter(part => part !== '')
-        .join('\n\n')
-        .trim()
-      if (assistantText !== '') segments.push({ source: '助手', text: assistantText })
-      const toolTexts = turn
-        .filter(event => event.type === 'tool/result')
-        .map(event => textOf(event.data?.message?.content))
-        .filter(part => part !== '')
-      if (toolTexts.length > 0) segments.push({ source: '工具输出', text: toolTexts[toolTexts.length - 1] })
-      if (lastUser >= 0) {
-        const userText = textOf(events[lastUser].data?.content)
-        if (userText !== '') segments.push({ source: '你的上一条', text: userText })
-      }
-      return segments.slice(0, 3)
-    } catch {
-      return []
-    }
-  }
 
   /**
    * Announces a watch-state change on Feishu.
@@ -671,36 +431,15 @@ export function apply(ctx, config = {}) {
      * Writes the question's own document section before the card goes out, so the card
      * can link to the full reasoning instead of squeezing it into eight lines.
      */
-    questionDoc: ensureQuestionDoc,
+    questionDoc: docPublisher.ensureQuestionDoc,
     /** Sessions whose turn is currently running, newest last. */
     running: () => [...runningSessions],
     /** One line about what a running session is doing right now. */
-    progressOf: async (sessionId) => {
-      try {
-        const page = await sessionsApi().events({ address: { kind: 'session', sessionId }, maxMessages: 30 }, abort())
-        const events = (page.records ?? []).map(record => record.event).filter(event => event !== undefined)
-        const lastUser = events.findLastIndex(event => event.type === 'user/message')
-        const turn = events.slice(lastUser + 1)
-        const tools = turn
-          .filter(event => event.type === 'tool/call')
-          .map(event => String(event.data?.name ?? 'tool'))
-        const text = turn
-          .filter(event => event.type === 'assistant/message')
-          .map(event => (event.data?.message?.content ?? [])
-            .filter(block => block?.type === 'text').map(block => block.text).join(' '))
-          .filter(part => part !== '')
-          .at(-1) ?? ''
-        const head = text.trim().split('\n')[0].slice(0, 60)
-        const toolPart = tools.length === 0 ? '尚未调用工具' : `已调用 ${tools.length} 次，最近：${tools.at(-1)}`
-        return head === '' ? toolPart : `${toolPart} · ${head}`
-      } catch {
-        return '无法读取进度'
-      }
-    },
+    progressOf: reader.progressOf,
     /** Stops the running turn of one session. */
     stop: async (sessionId) => {
       try {
-        sessionsApi().cancel({ sessionId })
+        await Promise.resolve(sessionsApi().cancel({ sessionId }))
         return true
       } catch (error) {
         logger?.warn?.(`cancel failed for ${sessionId}: ${String(error)}`)
@@ -723,10 +462,10 @@ export function apply(ctx, config = {}) {
         const waiting = mine.filter(item =>
           item.state === 'pending' && (item.kind === 'question' || item.kind === 'approval'))
         const last = mine.length === 0 ? undefined : mine[mine.length - 1]
-        const state = waiting.length > 0
+        const stateOf = waiting.length > 0
           ? `待回复 ${waiting.length} 条（${waiting[0].kind === 'approval' ? '审批' : '提问'}）`
           : '无待办'
-        lines.push(`${title} · ${String(id).slice(-8)} — ${state}${last === undefined ? '' : ` · 最近 ${clock(last.at)}`}`.trim())
+        lines.push(`${title} · ${String(id).slice(-8)} — ${stateOf}${last === undefined ? '' : ` · 最近 ${clock(last.at)}`}`.trim())
       }
       if (watched.length > 10) lines.push(`…另有 ${watched.length - 10} 个会话`)
       return lines.join('\n')
@@ -747,13 +486,16 @@ export function apply(ctx, config = {}) {
     let disposed = false
     /** Stops the sign-in watcher; set once the channel starts. */
     let watching
+    let seeded
     void (async () => {
       try {
         await state.load()
         for (const sessionId of settings.watchedSessions ?? []) await state.watch(String(sessionId))
         await state.acquireLock()
       } catch (error) {
-        logger.warn(`${error instanceof Error ? error.message : String(error)}`)
+        const reason = error instanceof Error ? error.message : String(error)
+        logger.warn(reason)
+        gate.setUnavailable(reason)
         return
       }
       if (disposed) return
@@ -764,41 +506,56 @@ export function apply(ctx, config = {}) {
       }
       const owner = await resolveOwner({ runCli: (args) => bridge.runCli(args) })
       if (owner.openId === undefined) {
-        logger.warn(`${owner.reason}; plugin stays idle`)
-        identity.settle.reject(new Error(owner.reason))
-        return
+        logger.warn(`${owner.reason}; waiting for sign-in`)
+        gate.setUnavailable(owner.reason)
+      } else {
+        bridgeConfig.ownerOpenId = owner.openId
+        logger.info(`owner ${describeIdentity(owner)} (from @deepseek-ai/dsh-feishu sign-in)`)
+        gate.setOwner(owner)
+        ready = true
+        // Rebuild the web status bar from the durable store after a reload.
+        notices.restore(state.snapshot().requests, settings.maxPendingAgeMs ?? 900000)
+        bridge.start()
+        seeded = owner
       }
-      bridgeConfig.ownerOpenId = owner.openId
-      logger.info(`owner ${describeIdentity(owner)} (from @deepseek-ai/dsh-feishu sign-in)`)
-      identity.settle.resolve()
       if (disposed) return
-      // Rebuild the web status bar from the durable store after a reload.
-      notices.restore(state.snapshot().requests, settings.maxPendingAgeMs ?? 900000)
-      bridge.start()
 
-      // Keep following the sign-in: a new user or a re-linked app leaves the channel
-      // and the recorded owner pointing at an identity nobody uses any more.
+      // Keep following the sign-in even after a signed-out startup: signing in later
+      // must bring the relay up without reloading the plugin.
       watching = createSignInWatcher({
         readOwner: () => resolveOwner({ runCli: (args) => bridge.runCli(args) }),
         intervalMs: settings.identityCheckMs,
+        onError: (error) => logger.warn(`sign-in watcher failed: ${String(error)}`),
         onChange: (change) => {
           const was = change.from === undefined ? '（未登录）' : describeIdentity(change.from)
           logger.info(`sign-in changed (${change.kind}): ${was} -> ${describeIdentity(change.owner)}; restarting the event channel`)
           bridgeConfig.ownerOpenId = change.owner.openId
+          gate.setOwner(change.owner)
           // The recorded conversation belongs to the previous app or user.
           void state.setChatId('').catch(() => {})
-          bridge.restart()
+          if (ready) {
+            bridge.restart()
+          } else {
+            ready = true
+            notices.restore(state.snapshot().requests, settings.maxPendingAgeMs ?? 900000)
+            bridge.start()
+          }
         },
         onLost: (change) => {
           logger.warn(`${change.reason}; event channel stopped, plugin stays idle`)
+          bridgeConfig.ownerOpenId = ''
+          gate.setUnavailable(change.reason)
+          ready = false
           bridge.stop()
         },
       })
-      watching.seed(owner)
+      if (seeded !== undefined) watching.seed(seeded)
       watching.start()
     })()
     return async () => {
       disposed = true
+      ready = false
+      gate.setUnavailable('plugin disposed')
       watching?.stop()
       // Once this plugin is gone no waiter can be answered; settle them so the
       // pending tool call fails closed instead of hanging until its timeout.
@@ -852,7 +609,11 @@ export function apply(ctx, config = {}) {
         const cutoff = Date.now() - sweepAge
         for (const [id, request] of Object.entries(state.snapshot().requests ?? {})) {
           if (request?.state !== 'pending' || waits.has(id)) continue
-          if ((Number(request.at) || 0) < cutoff) void state.setRequestState(id, 'expired')
+          if ((Number(request.at) || 0) < cutoff) {
+            void state.setRequestState(id, 'expired').catch((error) => {
+              logger.warn(`expiring request ${id} failed: ${String(error)}`)
+            })
+          }
         }
       }
       const timer = setInterval(runSweep, 30000)
@@ -866,54 +627,7 @@ export function apply(ctx, config = {}) {
       name: 'relay',
       description: 'Toggle Feishu relay for this session (questions and approvals go to Feishu)',
       input: { hint: 'on | off | status' },
-      async handler({ agent, rawInput }) {
-        const sessionId = String(agent.session?.id ?? '')
-        const verb = String(rawInput ?? '').trim().toLowerCase()
-        if (verb === 'on') {
-          // Repeating `/relay on` on an already-watched session must not send a
-          // second receipt: the phone already has the confirmation.
-          if (state.isWatched(sessionId)) {
-            return { kind: 'success', text: '本会话已处于飞书值守。' }
-          }
-          await state.watch(sessionId)
-          // Turning the relay on is also a web status bar wake-up: pick up every
-          // still-pending request so the page shows what is already waiting.
-          notices.restore(state.snapshot().requests, settings.maxPendingAgeMs ?? 900000)
-          const failed = await announceWatchChange(sessionId, true)
-          return {
-            kind: 'success',
-            text: failed === undefined
-              ? '本会话已开启飞书值守：提问与审批将走飞书（网页不再弹卡片）。'
-              : `已开启飞书值守，但飞书通知发送失败：${failed}`,
-          }
-        }
-        if (verb === 'off') {
-          if (!state.isWatched(sessionId)) {
-            return { kind: 'success', text: '本会话本就未开启飞书值守。' }
-          }
-          await state.unwatch(sessionId)
-          const failed = await announceWatchChange(sessionId, false)
-          return {
-            kind: 'success',
-            text: failed === undefined ? '本会话已关闭飞书值守。' : `已关闭飞书值守，但飞书通知发送失败：${failed}`,
-          }
-        }
-        if (verb === 'test') {
-          try {
-            const sent = await bridge.send(`${PREFIX.watch}连通性测试 · ${await labelOf(sessionId)}\n收到这条说明发送链路正常。`, relayKey('t', `${sessionId}:${String(Date.now())}`))
-            // The test card is quoted to answer it, exactly like the watch notice.
-            await state.rememberMessage(sent?.data?.message_id, sessionId).catch(() => {})
-            return { kind: 'success', text: '已发送测试消息到飞书。' }
-          } catch (error) {
-            return { kind: 'error', text: `发送失败：${error instanceof Error ? error.message : String(error)}` }
-          }
-        }
-        if (verb === '' || verb === 'status') {
-          const watched = state.isWatched(sessionId)
-          return { kind: 'success', text: `${watched ? '本会话处于飞书值守。' : '本会话未开启飞书值守。'}（通道：${bridge.isReady() ? 'ready' : 'not-ready'}）` }
-        }
-        return { kind: 'error', text: '用法：/relay on | off | status | test' }
-      },
+      handler: createRelayCommand({ state, notices, bridge, labelOf, announceWatchChange, settings }),
     }), 'dsh-feishu-relay: /relay command')
   })
 
@@ -924,21 +638,42 @@ export function apply(ctx, config = {}) {
     if (running) {
       runningSessions.add(id)
       if (!turnStart.has(id)) turnStart.set(id, Date.now())
+    } else {
+      runningSessions.delete(id)
     }
-    else runningSessions.delete(id)
-    void notifier.handleStatus(id, running)
+    void Promise.resolve()
+      .then(() => notifier.handleStatus(id, running))
+      .catch((error) => logger.warn(`notifier failed for ${id}: ${String(error)}`))
+      .finally(() => { if (!running) turnStart.delete(id) })
   })
-  ctx.on('api-session/error', (sessionId, message) => { void notifier.handleError(String(sessionId), String(message)) })
+  ctx.on('api-session/error', (sessionId, message) => {
+    void Promise.resolve(notifier.handleError(String(sessionId), String(message)))
+      .catch((error) => logger.warn(`notifier error handling failed: ${String(error)}`))
+  })
 }
 
 function createFileLogger(base, dir) {
   const file = join(dir, 'relay.log')
+  let dirReady = false
+  let size
   const write = (level, text) => {
     try {
-      mkdirSync(dir, { recursive: true })
-      try { if (statSync(file).size > 1_000_000) renameSync(file, `${file}.1`) } catch { /* first write */ }
-      appendFileSync(file, `${localDate()} ${localClock()} ${level} ${text}\n`)
-    } catch { /* logging must never fail the plugin */ }
+      if (!dirReady) {
+        mkdirSync(dir, { recursive: true })
+        dirReady = true
+        try { size = statSync(file).size } catch { size = 0 }
+      }
+      if (size !== undefined && size > 1_000_000) {
+        renameSync(file, `${file}.1`)
+        size = 0
+      }
+      const line = `${localDate()} ${localClock()} ${level} ${text}\n`
+      appendFileSync(file, line)
+      size = (size ?? 0) + Buffer.byteLength(line)
+    } catch {
+      // Logging must never fail the plugin; retry directory setup next time.
+      dirReady = false
+    }
   }
   return {
     info(text) { write('INFO', text); base?.info?.(text) },

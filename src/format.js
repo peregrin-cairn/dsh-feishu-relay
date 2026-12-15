@@ -306,7 +306,7 @@ export function renderApproval({ label, command, risk, argsChars = 120 } = {}) {
   return lines.join('\n')
 }
 
-function formatDuration(ms) {
+export function formatDuration(ms) {
   const total = Math.max(0, Math.round(Number(ms) || 0) / 1000)
   const minutes = Math.floor(total / 60)
   const seconds = Math.round(total % 60)

@@ -10,10 +10,20 @@
  * to the app and the person cannot open it from their phone.
  */
 
-import { oneLine, truncate } from './format.js'
+import { formatDuration, oneLine, truncate } from './format.js'
 
 const TITLE_MAX = 80
 const DEFAULT_SECTION_CHARS = 8000
+
+/** Returns the fence marker (` ``` ` / `~~~`) a line starts with, if any. */
+function fenceMarker(line) {
+  const match = /^\s*(`{3,}|~{3,})/.exec(String(line))
+  return match === null ? undefined : { char: match[1][0], length: match[1].length }
+}
+
+function isFenceClose(fence, marker) {
+  return marker !== undefined && marker.char === fence.char && marker.length >= fence.length
+}
 
 /** `DSH 值守 · <session> · YYYY-MM-DD`. */
 export function dailyDocTitle({ sessionTitle, date } = {}) {
@@ -245,10 +255,10 @@ export function countRounds(markdown) {
   let fence
   let max = 0
   for (const line of String(markdown ?? '').split('\n')) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)
-    if (fence === undefined && marker !== null) { fence = marker[1][0]; continue }
+    const marker = fenceMarker(line)
+    if (fence === undefined && marker !== undefined) { fence = marker; continue }
     if (fence !== undefined) {
-      if (marker !== null && marker[1][0] === fence) fence = undefined
+      if (isFenceClose(fence, marker)) fence = undefined
       continue
     }
     const heading = line.match(/^## 第 (\d+) 轮/)
@@ -320,13 +330,6 @@ export function localStamp(date = new Date()) {
   return `${localDate(date)} ${localClock(date)}`
 }
 
-function formatDuration(ms) {
-  const total = Math.max(0, Math.round(Number(ms) || 0) / 1000)
-  const minutes = Math.floor(total / 60)
-  const seconds = Math.round(total % 60)
-  return minutes > 0 ? `${minutes}m${seconds}s` : `${seconds}s`
-}
-
 /**
  * Pushes every heading in the body down two levels.
  *
@@ -341,14 +344,14 @@ export function demoteHeadings(body, levels = 2) {
   // inside it must not be rewritten, or the snippet stops being what the turn ran.
   let fence
   for (const line of source) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)
-    if (fence === undefined && marker !== null) {
-      fence = marker[1][0]
+    const marker = fenceMarker(line)
+    if (fence === undefined && marker !== undefined) {
+      fence = marker
       out.push(line)
       continue
     }
     if (fence !== undefined) {
-      if (marker !== null && marker[1][0] === fence) fence = undefined
+      if (isFenceClose(fence, marker)) fence = undefined
       out.push(line)
       continue
     }
@@ -376,10 +379,10 @@ export function alignHeadings(body, target = 3) {
   const depths = []
   let fence
   for (const line of source) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)
-    if (fence === undefined && marker !== null) { fence = marker[1][0]; continue }
+    const marker = fenceMarker(line)
+    if (fence === undefined && marker !== undefined) { fence = marker; continue }
     if (fence !== undefined) {
-      if (marker !== null && marker[1][0] === fence) fence = undefined
+      if (isFenceClose(fence, marker)) fence = undefined
       continue
     }
     const heading = line.match(/^(#{1,6})\s+/)
@@ -409,16 +412,16 @@ function mapProse(body, transform) {
     prose = []
   }
   for (const line of String(body ?? '').split('\n')) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)
-    if (fence === undefined && marker !== null) {
+    const marker = fenceMarker(line)
+    if (fence === undefined && marker !== undefined) {
       flush()
-      fence = marker[1][0]
+      fence = marker
       out.push(line)
       continue
     }
     if (fence !== undefined) {
       out.push(line)
-      if (marker !== null && marker[1][0] === fence) fence = undefined
+      if (isFenceClose(fence, marker)) fence = undefined
       continue
     }
     prose.push(line)
@@ -484,10 +487,16 @@ export function convergeBold(body) {
  */
 export function trimLongFences(body, max = 15) {
   const out = []
+  let open
   let buffer
   for (const line of String(body ?? '').split('\n')) {
-    if (/^\s*`{3,}/.test(line)) {
-      if (buffer === undefined) { buffer = [line]; continue }
+    const marker = fenceMarker(line)
+    if (open === undefined) {
+      if (marker !== undefined) { open = marker; buffer = [line]; continue }
+      out.push(line)
+      continue
+    }
+    if (isFenceClose(open, marker)) {
       const inner = buffer.slice(1)
       if (inner.length <= max) {
         out.push(...buffer, line)
@@ -495,12 +504,12 @@ export function trimLongFences(body, max = 15) {
         out.push(buffer[0], ...inner.slice(0, max), '', `…（另有 ${inner.length - max} 行输出）`, line)
       }
       buffer = undefined
+      open = undefined
       continue
     }
-    if (buffer !== undefined) { buffer.push(line); continue }
-    out.push(line)
+    buffer.push(line)
   }
-  if (buffer !== undefined) out.push(...buffer)
+  if (open !== undefined && buffer !== undefined) out.push(...buffer)
   return out.join('\n')
 }
 
@@ -528,8 +537,8 @@ export function sectionMarkdown({
   body,
   maxChars = DEFAULT_SECTION_CHARS,
 } = {}) {
-  const clock = String(at ?? '').split(' ').pop()
-  const lines = [`## ${clock}`]
+  const stamp = oneLine(at)
+  const lines = [stamp === '' ? '##' : `## ${stamp}`]
 
   const facts = []
   if (Number(durationMs) > 0) facts.push(`耗时 ${formatDuration(durationMs)}`)
@@ -577,10 +586,10 @@ export async function publishTurnSection({
     try { onError?.(error instanceof Error ? error.message : String(error)) } catch { /* reporting must not throw */ }
   }
   /** Deep link to the section that was just written; undefined when unavailable. */
-  const anchorOf = async (base, clock) => {
+  const anchorOf = async (base, clock, token = docToken) => {
     if (clock === '') return undefined
     try {
-      const drawn = await runCli(['docs', '+fetch', '--doc', oneLine(docToken), '--detail', 'with-ids', '--as', 'user', '--json'])
+      const drawn = await runCli(['docs', '+fetch', '--doc', oneLine(token), '--detail', 'with-ids', '--as', 'user', '--json'])
       const blockId = findHeadingBlockId(drawn?.data?.document?.content, clock)
       return blockId === undefined ? undefined : buildAnchorUrl(base, blockId)
     } catch {
@@ -614,7 +623,8 @@ export async function publishTurnSection({
       report(new Error('document created but its token/url could not be read from the CLI response'))
       return undefined
     }
-    return { token: ref.token, url: ref.url, appended: false }
+    const anchor = await anchorOf(ref.url, clockOfSection(section), ref.token)
+    return { token: ref.token, url: ref.url, appended: false, ...(anchor === undefined ? {} : { anchorUrl: anchor }) }
   } catch (error) {
     report(error)
     return undefined
