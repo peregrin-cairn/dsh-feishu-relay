@@ -29,8 +29,9 @@
 | 项 | 要求 |
 |---|---|
 | 应用能力 | 开启「机器人」 |
-| 权限 | 接收消息、以机器人身份发消息（`im:message`、`im:message:send_as_bot` 等） |
+| 权限 | 接收消息、以机器人身份发消息（`im:message`、`im:message:send_as_bot`、`im:message:readonly` 等） |
 | 事件订阅 | 订阅 `im.message.receive_v1`（接收消息），**订阅方式选「长连接」** |
+| 回调配置 | 「事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（交互卡片按钮需要；复用长连接，无需公网地址；未开启时按钮不响应但引用回复可用；设 `interactiveCards: false` 可完全关闭交互卡片） |
 | 发布 | 创建版本并发布，管理员审核通过 |
 | 可用范围 | 至少包含你自己 |
 
@@ -180,11 +181,12 @@ git+https://github.com/peregrin-cairn/dsh-feishu-relay.git#<40 位 commit>
 | 1. 插件已加载 | 插件页该行为启用 | 状态为启用 |
 | 2. CLI 已定位 | `~/.dsh/dsh-feishu-relay/relay.log` 搜 `lark-cli resolved` | `lark-cli resolved (anchor:…) -> …\bin\lark-cli.exe` |
 | 3. 事件通道就绪 | 同上搜 `event channel ready` | 出现该行 |
-| 4. 只有一条消费者 | `lark-cli event status --json` | `active_consumers: 1` |
+| 4. 消费者就绪 | `lark-cli event status --json` | `interactiveCards` 默认开启时 `active_consumers: 2`（文本 + 卡片回调）；关闭时 `1` |
 | 5. 能发出消息 | 在会话里发 `/relay test` | 飞书收到一条测试消息 |
 | 6. 能收到回复 | 引用测试消息回一句话 | 会话收到该指令（回执「已投递」） |
 | 7. 开关值守有回执 | 发 `/relay on`，再发 `/relay off` | 飞书各收到一条「【值守】… 已开启 / 已关闭」；同一状态重复发命令只回网页提示 |
 | 8. 提问能接管 | 让任务提一个问题 | 飞书收到「【DSH 提问】」，引用回复序号后任务继续 |
+| 9. 交互卡片按钮 | 触发一个审批或单选题 | 卡片带按钮；点击后任务继续，卡片变为结果卡（按钮消失）。无响应时检查回调配置，引用回复仍可兜底 |
 
 ---
 
@@ -218,6 +220,7 @@ git+https://github.com/peregrin-cairn/dsh-feishu-relay.git#<40 位 commit>
 ### 手机能收到，但回消息没反应
 
 - 确认是**引用**对应消息回复（审批/提问靠引用定位是哪一单）。
+- 如果点的是卡片按钮：确认飞书开发者后台已启用「回调配置」并订阅 `card.action.trigger`、应用具备 `im:message:readonly` 权限；暂时可用引用回复 `1`/`2` 或序号兜底。
 - 确认发消息的账号就是 `@deepseek-ai/dsh-feishu` 当前登录的用户。
 - 确认在**你与机器人的私聊**里发。
 

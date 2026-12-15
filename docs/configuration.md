@@ -63,6 +63,7 @@
 | `fallbackDelayMs` | number | `0` | 网页原生卡片弹出后多久**再推飞书**，给网页一个先答的机会。实测提问在网页从未胜出（0/12），所以默认 `0`（立即双推）；但**审批**在人盯着电脑时几秒内就会被网页答掉，`0` 会让每单都双推并多出一条「已在网页处理」。人在电脑前建议设 `15000`，纯远程用保持 `0`。网页不在线时该项被忽略，立即推飞书 |
 | `maxPendingAgeMs` | number | `900000`（15 分钟） | 网页状态条与台账里"多久没处理就算过期"的门槛。实际扫掠阈值取 `max(本项, approvalTimeoutMs + 60s)` |
 | `answerRetryCount` | number | `3` | 飞书回复解析不出选项时重问几次；用尽后整个提问按失败处理 |
+| `interactiveCards` | boolean | `true` | 审批与单选提问（1–6 个选项）改发飞书交互卡片按钮，点按钮即可批准/拒绝/选择；需要飞书开发者后台「事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（`im:message:readonly` 权限）。关闭后回退纯文本卡与引用回复；按钮无响应时引用回复 `1`/`2` 或选项序号始终可用 |
 | `unknownArgsPolicy` | string | `reject` | 审批参数读不到、且模型给的原因又短于 16 字时：`reject` 直接自动拒绝（不做盲批）；`ask` 仍然把卡片推给你，由你判断 |
 | `safeCommands` | string[] | `[]` | **只读命令白名单**：正则字符串数组，匹配 `工具名 + 参数` 即直接放行，不推飞书。默认空表；单条模式超过 200 字符或正则非法会被忽略。命中会写日志 `approval auto-allowed by safeCommands` |
 | `backgroundChars` | number | `200` | 提问卡附带的「背景」字数。`0` 关闭背景；超长时按句子边界保留结尾一段。**来源按优先级回落**：本轮助手回复 → 本轮工具结果（skill 脚本输出）→ 你上一条消息 |
@@ -168,7 +169,7 @@ webPollMs: 1000
 
 - **布尔**：只认 `true` / `false`，其他值按默认处理。
 - **0 的含义**：`questionTimeoutMs` / `fallbackDelayMs` / `attachMaxFiles` / `attachMaxFileBytes` / `backgroundChars` / `docRollAfterSections` / `notifyDedupeMs` 设 `0` 都是"关闭该行为"（`notifyDedupeMs=0` 表示不抑制重复通知），不是"立刻失败"。
-- **非法值**：类型错误、越界或非法枚举会在配置校验时报错拒绝；旧配置里已移除的未知字段会保留但不生效。`bridgeUnwatched` / `attachFiles` / `notifyOnTurnEnd` / `notifyOnError` 只有显式 `false` 才关闭。
+- **非法值**：类型错误、越界或非法枚举会在配置校验时报错拒绝；旧配置里已移除的未知字段会保留但不生效。`bridgeUnwatched` / `attachFiles` / `interactiveCards` / `notifyOnTurnEnd` / `notifyOnError` 只有显式 `false` 才关闭。
 - **`unknownArgsPolicy`** 只接受 `reject`（自动拒绝，默认）或 `ask`（仍然推送，由你人工判断）。
 
 ## 十、排错对照
@@ -179,5 +180,6 @@ webPollMs: 1000
 | 收不到任何消息 | `/relay status` 看通道是否 ready；`lark-cli event status --json` 看 `active_consumers` 是否为 1 |
 | 网页没卡片也没飞书消息 | 该会话是否值守、`bridgeUnwatched` 是否被设成 `false`、网页是否在线 |
 | 手机点开附件打不开 | 文件是否在 `cwd` 内；`attachFiles` 是否被关；文件是否超过 `attachMaxFileBytes` |
+| 交互卡片按钮点击无反应 | 飞书开发者后台是否启用「事件与回调 → 回调配置」并订阅 `card.action.trigger`；应用是否有 `im:message:readonly` 权限；`interactiveCards` 是否为 `false` |
 | 审批总是自动拒绝 | 参数读不到且原因 < 16 字（`unknownArgsPolicy=reject`）；改成 `ask` 可避免 |
 | 网页状态条一直"待回复" | 台账是否有活跃 waiter；`maxPendingAgeMs` 是否过大 |

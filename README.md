@@ -29,6 +29,7 @@ https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.jso
 | DSH `0.2.3-alpha.3` 起的 `0.2.x` **和** `0.3.x` | 声明在 `package.json` 的 `engines.dsh`（`>=0.2.3-alpha.3 <0.4.0-0`）。两条线上的版本都兼容，`0.4` 起需要重新核对接口 |
 | 官方飞书连接器插件 `@deepseek-ai/dsh-feishu` | 装上它，它负责安装 `lark-cli`；本插件复用那一份（`src/lark-cli.js`） |
 | 你自己的飞书企业自建应用 | 到 [飞书开放平台](https://open.feishu.cn/) 创建，开通机器人能力，拿到 App ID / Secret |
+| 回调配置（交互卡片按钮需要） | 在应用后台「事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（复用长连接，需要 `im:message:readonly` 权限）。未开启时按钮不响应，但引用回复仍可用；也可设 `interactiveCards: false` 完全回退纯文本卡 |
 | 在 `@deepseek-ai/dsh-feishu` 里**关联应用并登录** | 本插件读 `lark-cli auth status` 取当前登录用户作为被授权的人，并按该用户的 open id 投递消息 |
 
 ### 装完要做的一步
@@ -95,6 +96,8 @@ github:peregrin-cairn/dsh-feishu-relay#<40 位 commit>
 ```
 
 **提问 / 审批**（≤8 行，选项与回复提示始终可见；审批参数一次给全，完整版在网页会话里看）。提问的完整背景与全部选项写进在线文档，卡片只留 1～2 句并给出直达链接：
+
+> `interactiveCards`（默认 `true`）开启时，审批和 1～6 个选项的单选提问改发飞书交互卡片：点「批准本次」「拒绝」或选项按钮即可作答；多选、无选项、超过 6 个选项或自由输入仍发纯文本卡。引用回复 `1`/`2` 或选项序号作为兜底始终可用。
 
 ```
 【提问 · 需你回复】start-mate@0.4 · 917e369a
@@ -224,7 +227,7 @@ node scripts/reload-and-verify.mjs --dry-run
 | `larkCli` | profile 里的 `lark-cli` 解析不到时 |
 | `cwd` | 附件要按别的工作目录解析时 |
 
-常改的几项与默认值：`bridgeUnwatched: true`（未值守会话在无网页时是否也接管）、`fallbackDelayMs: 0`（原生卡片弹出后多久再推飞书）、`approvalTimeoutMs: 600000`、`attachFiles: true`（是否外发工作区文件）、`webPollMs: 2000`、`webToastMs: 10000`。
+常改的几项与默认值：`bridgeUnwatched: true`（未值守会话在无网页时是否也接管）、`fallbackDelayMs: 0`（原生卡片弹出后多久再推飞书）、`approvalTimeoutMs: 600000`、`attachFiles: true`（是否外发工作区文件）、`interactiveCards: true`（审批/单选提问发交互卡片按钮）、`webPollMs: 2000`、`webToastMs: 10000`。
 
 ## 安装
 
@@ -234,7 +237,7 @@ node scripts/reload-and-verify.mjs --dry-run
 
 1. **DSH 本体**可正常启动。
 2. **`@deepseek-ai/dsh-feishu` 已安装并连好飞书账号** —— 它负责安装 `lark-cli`，本插件按约定路径使用那份文件。
-3. **飞书自建应用（机器人）** 已建并发布：开启机器人能力、授予收发消息权限、订阅 `im.message.receive_v1`，**订阅方式选「长连接」**（本插件靠 `lark-cli event consume` 常驻接收）。
+3. **飞书自建应用（机器人）** 已建并发布：开启机器人能力、授予收发消息权限、订阅 `im.message.receive_v1`，并在「事件与回调 → 回调配置」启用、订阅 `card.action.trigger`；**订阅方式选「长连接」**（本插件靠 `lark-cli event consume` 常驻接收）。
 4. 在 `@deepseek-ai/dsh-feishu` 里**关联应用并登录**。本插件随后取当前登录用户作为被授权的人。
 
 安装：见上文的「安装」一节（加索引后从 **Discover** 安装，才能一键升级）。
@@ -250,7 +253,7 @@ node scripts/reload-and-verify.mjs --dry-run
 - 值守会话优先：`/relay on` 后提问/审批走飞书，网页状态条同步显示。
 - 未值守会话：网页在线交网页，不在线走飞书，轮次通知跳过。
 - 接管 legacy 阻塞式 `ask_user_question`；timed 模式交回宿主处理。
-- 审批消息读取命令参数；读不到参数且原因不足以判断（少于 16 字）时自动拒绝，原因充分或 `unknownArgsPolicy: ask` 时仍发卡由你判断；批准需引用该条消息回复 `1`。
+- 审批消息读取命令参数；读不到参数且原因不足以判断（少于 16 字）时自动拒绝，原因充分或 `unknownArgsPolicy: ask` 时仍发卡由你判断；默认发交互卡片按钮，批准可点「批准本次」或引用该条消息回复 `1`。
 - 指令用引用回复指定任务；`!!` 前缀表示插入当前轮次，否则排队等本轮结束。
 - 事件通道为 lark-cli 长连接，单实例锁防止重复应答；插件卸载时 SIGTERM 关闭消费者。
 - 已知限制：网页客户端在提问到达后断开，该请求会挂起，插件只告警。
