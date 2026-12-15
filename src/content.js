@@ -1,4 +1,4 @@
-import { excerptOf, findWorkspaceFiles } from './attachments.js'
+import { findWorkspaceFiles } from './attachments.js'
 import { relayKey } from './keys.js'
 
 /**
@@ -14,7 +14,6 @@ export function withContent(bridge, {
   attach = true,
   maxFiles = 3,
   maxFileBytes = 2 * 1024 * 1024,
-  excerptChars = 1500,
 }) {
   async function deliverReferenced(text, key) {
     if (attach !== true) return
@@ -34,10 +33,6 @@ export function withContent(bridge, {
           logger?.warn?.(`attach ${file.relative} failed: ${String(error)}`)
         }
       }
-      // Inline excerpts used to travel as their own message per file, which
-      // doubled the message count for an artifact the person already received as
-      // an attachment. Attach only; the body lives in the file and the document.
-      void excerptChars
     }
   }
 
@@ -45,6 +40,7 @@ export function withContent(bridge, {
     get ready() { return bridge.ready },
     isReady() { return bridge.isReady() },
     start() { bridge.start() },
+    restart() { return bridge.restart?.() },
     stop() { bridge.stop() },
     reply(messageId, text, key) { return bridge.reply(messageId, text, key) },
     sendFile(relativePath, key) { return bridge.sendFile(relativePath, key) },

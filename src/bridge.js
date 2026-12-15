@@ -1,4 +1,6 @@
 const READY_MARKER = '[event] ready event_key='
+const MAX_STDERR_CHARS = 8192
+const MAX_STDOUT_BUFFER_CHARS = 4 * 1024 * 1024
 
 export function parseEventLine(line) {
   const text = String(line ?? '').trim()
@@ -61,6 +63,7 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
   let failures = 0
   let windowStart = Date.now()
   let timer
+  let generation = 0
 
   const log = (level, text) => {
     if (level === 'warn') logger?.warn?.(`[dsh-feishu-relay] ${text}`)
@@ -68,20 +71,26 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
   }
 
   function spawnConsumer() {
+    const myGeneration = ++generation
     let stderr = ''
     let buffer = ''
-    handle = subprocess.spawn({
+    const child = subprocess.spawn({
       argv,
       cwd: config.cwd,
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
       graceMs: 5000,
     })
-    handle.stderr?.on('data', (chunk) => {
-      stderr += chunk.toString()
+    handle = child
+    child.stderr?.on('data', (chunk) => {
+      stderr = `${stderr}${chunk.toString()}`.slice(-MAX_STDERR_CHARS)
       if (!ready && stderr.includes(READY_MARKER)) { ready = true; failures = 0; log('info', 'event channel ready') }
     })
-    handle.stdout?.on('data', (chunk) => {
+    child.stdout?.on('data', (chunk) => {
       buffer += chunk.toString()
+      if (buffer.length > MAX_STDOUT_BUFFER_CHARS) {
+        log('warn', 'event channel produced an oversized line; dropping its oldest part')
+        buffer = buffer.slice(-MAX_STDOUT_BUFFER_CHARS)
+      }
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
       for (const line of lines) {
@@ -91,16 +100,23 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
         try { onEvent?.(event) } catch (error) { log('warn', `handler failed: ${String(error)}`) }
       }
     })
-    handle.done.then((outcome) => {
+    child.done.then((outcome) => {
+      if (myGeneration !== generation) return
+      handle = undefined
       ready = false
       if (stopping) return
       const now = Date.now()
+      if (myGeneration !== generation) return
       if (now - windowStart > 60000) { failures = 0; windowStart = now }
       failures += 1
       if (failures > 5) { log('warn', `event channel died ${failures}x/minute; not restarting`); return }
       const delay = Math.min(500 * 2 ** (failures - 1), 8000)
       log('warn', `event channel exited (${String(outcome.exitCode)}); retry in ${delay}ms`)
-      timer = setTimeout(spawnConsumer, delay)
+      timer = setTimeout(() => {
+        if (myGeneration !== generation) return
+        timer = undefined
+        spawnConsumer()
+      }, delay)
     })
   }
 
@@ -138,7 +154,11 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
   return {
     get ready() { return ready },
     isReady() { return ready },
-    start() { spawnConsumer() },
+    start() {
+      if (handle !== undefined || timer !== undefined) return
+      stopping = false
+      spawnConsumer()
+    },
     /**
      * Re-opens the event channel, for a sign-in or app that changed under it.
      *
@@ -147,8 +167,11 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
      */
     restart() {
       stopping = true
+      generation += 1
       if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
       handle?.terminate()
+      handle = undefined
       // A new app means the previous backoff budget says nothing about this one.
       stopping = false
       failures = 0
@@ -158,8 +181,12 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
     },
     stop() {
       stopping = true
+      generation += 1
       if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
       handle?.terminate()
+      handle = undefined
+      ready = false
     },
     send(text, key) {
       return run(buildSendArgs({ userId: config.ownerOpenId, text, key }))

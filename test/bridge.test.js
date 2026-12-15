@@ -140,3 +140,23 @@ test('restart 之后 stop 仍然生效', async () => {
   // A stop after a restart must not leave the consumer respawning on its own.
   assert.equal(spawned, 2)
 })
+
+test('restart 后旧 handle 结束不会再次 spawn', async () => {
+  const spawned = []
+  const resolvers = []
+  const subprocess = {
+    spawn: () => {
+      spawned.push(1)
+      const done = new Promise((resolve) => resolvers.push(resolve))
+      return { stdout: { on: () => {} }, stderr: { on: () => {} }, terminate: () => {}, done }
+    },
+  }
+  const bridge = createFeishuBridge({ subprocess, config: { larkCli: 'lark-cli', ownerOpenId: 'ou_example' } })
+  bridge.start()
+  bridge.restart()
+  resolvers[0]({ exitCode: 1 })
+  // The old handle's retry backoff is 500ms; wait past it to prove no third spawn.
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  assert.equal(spawned.length, 2)
+  bridge.stop()
+})
