@@ -219,6 +219,13 @@ export function apply(ctx, config = {}) {
     bridge, state, config: settings, shouldHandle, logger, describeSession, notices,
     beginNative, firstOfNative,
     /**
+     * Writes the full question and every option to the session's Feishu document
+     * before the card leaves, so the card can link to it instead of swallowing
+     * the details in a hard truncation.
+     */
+    questionDoc: (sessionId, label, question, context) =>
+      docPublisher.ensureQuestionDoc(sessionId, label, question, context),
+    /**
      * The assistant text that led to this question. A question alone is not
      * answerable on a phone — `session-code-review`'s phase-2 confirmation asks
      * about a summary the person cannot see there.
