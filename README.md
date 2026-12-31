@@ -222,6 +222,15 @@ node scripts/reload-and-verify.mjs --dry-run
 
 完整配置说明（默认值、取值约定、常用配方、排错对照）见 **[docs/configuration.md](docs/configuration.md)**。
 
+常用设置可以直接在插件页修改：打开 **设置 → 插件 → `dsh-feishu-relay`** 的**设置**页签，在「包含的组件」中点击 `dsh-feishu-relay` 行的**配置**，可编辑以下 16 项，点**保存**后立即生效：
+
+- 值守与通知：`bridgeUnwatched`、`notifyOnTurnEnd`、`notifyOnError`
+- 审批与超时：`approvalTimeoutMs`、`approvalTimeoutAction`、`questionTimeoutMs`、`fallbackDelayMs`、`nativeTimeoutMs`
+- 消息与摘要：`backgroundChars`、`approvalArgsChars`、`summaryMode`、`summaryMaxPoints`、`summaryPointChars`
+- 飞书文档：`docMode`、`questionDoc`、`docSectionChars`
+
+其余高级项（连接与路径、值守会话预置、安全白名单、附件、`interactiveCards`、轮询与保留等）仍在 profile 的 `cordis.patch.yml` 中修改，改完在插件页把 `dsh-feishu-relay` 关再开。
+
 装好并在 `@deepseek-ai/dsh-feishu` 登录后即可使用：账号取自登录态，`lark-cli` 自动从该插件解析。需要定制时再覆盖这几项：
 
 | 字段 | 什么时候填 |
@@ -244,9 +253,9 @@ node scripts/reload-and-verify.mjs --dry-run
 
 安装：见上文的「安装」一节（加索引后从 **Discover** 安装，才能一键升级）。
 
-配置：改默认值时在插件页表单里改，或用 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 里同 id 的行覆盖 `config`（**整体替换**）。
+配置：常用 16 项可在插件详情 → 设置 → 包含的组件 → `dsh-feishu-relay` 行的**配置**里修改；其余项用 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 里同 id 的行覆盖 `config`（**整体替换**），再在插件页把 `dsh-feishu-relay` 关再开。
 
-然后 **设置 → 插件 → 关再开**，在会话里 `/relay on`。
+然后在会话里 `/relay on`；用插件页表单改的设置保存后即时生效，无需再关开。
 
 在**一个** profile 里启用本插件：每个 profile 各起一个事件消费者，默认 `stateDir` 跨 profile 共享会互相覆盖 `state.json`。
 

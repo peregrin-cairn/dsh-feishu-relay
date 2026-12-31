@@ -142,6 +142,10 @@ export function registerNoticeRoute(webServer, {
   webPollMs = 2000,
   webToastMs = 10000,
 }) {
+  const readApprovalTimeoutMs = () => {
+    const value = typeof approvalTimeoutMs === 'function' ? approvalTimeoutMs() : approvalTimeoutMs
+    return Number(value) || 600000
+  }
   const disposeRead = webServer.register({
     kind: 'exact',
     path: NOTICE_ROUTE,
@@ -154,7 +158,7 @@ export function registerNoticeRoute(webServer, {
         notices: snap.notices,
         watching: listWatched().map(String),
         channel: channel(),
-        approvalTimeoutMs,
+        approvalTimeoutMs: readApprovalTimeoutMs(),
         webPollMs: Number(webPollMs) > 0 ? Number(webPollMs) : 2000,
         webToastMs: Number(webToastMs) > 0 ? Number(webToastMs) : 10000,
       })

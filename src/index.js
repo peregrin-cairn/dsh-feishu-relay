@@ -23,6 +23,7 @@ import { createLlmSummary } from './llm-summary.js'
 import { createDeliverables } from './deliverables.js'
 import { createTurnReporter } from './turn-reporter.js'
 import { createCardActionHandler } from './card-actions.js'
+import { relayTiming } from './timing.js'
 
 /** Where `@deepseek-ai/dsh-feishu` may have installed lark-cli, most specific first. */
 function cliAnchors(ctx) {
@@ -51,6 +52,7 @@ export function apply(ctx, config = {}) {
     return
   }
   settings.larkCli = resolved.path
+  const timing = relayTiming(settings)
 
   const defaultStateDir = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-feishu-relay')
   const configuredStateDir = typeof settings.stateDir === 'string' ? settings.stateDir.trim() : ''
@@ -106,13 +108,6 @@ export function apply(ctx, config = {}) {
     return !hasLiveClient()
   }
 
-  // The native card never won a question (0 of 12 measured), but a person working
-  // in the browser answers approvals in seconds, so an immediate push duplicates
-  // every one of them. The default here stays 0 for questions' sake; the shipped
-  // profile sets a grace window so an attended approval is answered once.
-  const fallbackDelayMs = Math.max(0, Number(settings.fallbackDelayMs) || 0)
-  const nativeHardCapMs = Math.max(fallbackDelayMs, Number(settings.nativeTimeoutMs) || 1800000)
-
   /**
    * Hands one request to DSH's own answerer. It is only called when a web client
    * is actually connected: without one the forwarded request parks inside the
@@ -132,13 +127,13 @@ export function apply(ctx, config = {}) {
       )
   }
 
-  /** Waits at most `fallbackDelayMs` for the native branch before bridging. */
+  /** Waits at most the current `fallbackDelayMs` for the native branch before bridging. */
   async function firstOfNative(native) {
     if (native === undefined) return { kind: 'timeout' }
     return Promise.race([
       native,
       new Promise((resolve) => {
-        const timer = setTimeout(() => resolve({ kind: 'timeout' }), fallbackDelayMs)
+        const timer = setTimeout(() => resolve({ kind: 'timeout' }), timing.fallbackDelayMs())
         if (typeof timer.unref === 'function') timer.unref()
       }),
     ])
@@ -222,7 +217,7 @@ export function apply(ctx, config = {}) {
 
   const questionResponder = createQuestionResponder({
     bridge, state, config: settings, shouldHandle, logger, describeSession, notices,
-    beginNative, firstOfNative, nativeHardCapMs,
+    beginNative, firstOfNative,
     /**
      * The assistant text that led to this question. A question alone is not
      * answerable on a phone — `session-code-review`'s phase-2 confirmation asks
@@ -251,7 +246,7 @@ export function apply(ctx, config = {}) {
   const approvalResponder = createApprovalResponder({
     bridge, state, config: settings, shouldHandle, lookupArgs: (callId, sessionId, toolName) => reader.lookupArgs(callId, sessionId, toolName),
     logger, describeSession, notices,
-    beginNative, firstOfNative, nativeHardCapMs,
+    beginNative, firstOfNative,
     waitForApproval: ({ requestId, messageId, signal }) => new Promise((resolve) => {
       let idleTimer
       let capTimer
@@ -277,7 +272,7 @@ export function apply(ctx, config = {}) {
         },
       }
       waits.set(requestId, waiter)
-      const approvalTimeout = Number(settings.approvalTimeoutMs) || 600000
+      const approvalTimeout = timing.approvalTimeoutMs()
       // While a web client is connected the approval card is still answerable, so
       // the clock must not run; it starts once nobody is at a computer.
       let expired = false
@@ -299,7 +294,7 @@ export function apply(ctx, config = {}) {
       watch = setInterval(armIdle, 15000)
       if (typeof watch.unref === 'function') watch.unref()
       // A stuck "online" client must not hold a turn forever.
-      capTimer = setTimeout(() => finish(undefined), nativeHardCapMs)
+      capTimer = setTimeout(() => finish(undefined), timing.nativeHardCapMs())
       if (typeof capTimer.unref === 'function') capTimer.unref()
       armIdle()
       signal?.addEventListener('abort', () => finish(undefined), { once: true })
@@ -531,7 +526,7 @@ export function apply(ctx, config = {}) {
       notices,
       listWatched: () => state.watchedSessions(),
       channel: () => (bridge.isReady() === true ? 'ready' : 'down'),
-      approvalTimeoutMs: Number(settings.approvalTimeoutMs) || 600000,
+      approvalTimeoutMs: timing.approvalTimeoutMs,
       webPollMs: Number(settings.webPollMs) || 2000,
       webToastMs: Number(settings.webToastMs) || 10000,
       setWatched: async (sessionId, watched) => {
@@ -547,10 +542,9 @@ export function apply(ctx, config = {}) {
     }), 'dsh-feishu-relay: web notice route')
 
     webCtx.effect(() => {
-      // The sweep must never expire an approval the host still accepts.
-      const approvalTimeout = Number(settings.approvalTimeoutMs) || 600000
-      const sweepAge = Math.max(Number(settings.maxPendingAgeMs) || 900000, approvalTimeout + 60000)
       const runSweep = () => {
+        // The sweep must never expire an approval the host still accepts.
+        const sweepAge = timing.sweepAgeMs()
         // A request with a live waiter can still be answered, so neither its web
         // notice nor its durable row may be expired under it.
         notices.sweep(sweepAge, { skip: (id) => waits.has(id) })

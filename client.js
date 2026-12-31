@@ -13,6 +13,9 @@ window.__ModuleLoader__.load({
     const OFFLINE_AFTER = 3
     /** Rows the traffic panel renders; the panel scrolls, so this is a paint budget. */
     const PANEL_ROWS = 200
+    const PACKAGE = 'dsh-feishu-relay'
+    const ROW_ID = 'dsh-feishu-relay'
+    const SETTINGS_SLOT = { name: 'plugins.row.config', key: `${PACKAGE}#${ROW_ID}` }
 
     /** Fill follows the state; the ring stays neutral so only the fill changes. */
     const DOT_FILL = {
@@ -59,6 +62,65 @@ window.__ModuleLoader__.load({
       close: '关闭',
       loading: '正在加载飞书状态…',
       actionFailed: '操作失败：{error}',
+      settingsSummary: '常用设置',
+      settingsIntro: '以下设置保存后立即生效。其余高级项仍在插件配置文件中修改。',
+      settingsLoading: '正在加载配置…',
+      settingsUnavailable: '当前无法读取插件配置。请确认插件已启用且设置服务可用。',
+      settingsReadOnly: '当前配置为只读，无法保存修改。',
+      settingsSave: '保存',
+      settingsSaving: '正在保存…',
+      settingsSaved: '已保存并立即生效。',
+      settingsNoChanges: '没有需要保存的修改。',
+      settingsSaveFailed: '保存失败：Host 拒绝了这些修改，请检查数值范围或稍后重试。',
+      settingsSaveError: '保存失败：{error}',
+      settingsInvalid: '请先修正标红的设置项。',
+      settingsErrorNumber: '{field} 需要填写数字。',
+      settingsErrorRange: '{field} 必须在 {min}–{max} 之间。',
+      settingsErrorEnum: '{field} 的取值无效。',
+      settingsGroupRelay: '值守与通知',
+      settingsGroupApproval: '审批与超时',
+      settingsGroupSummary: '消息与摘要',
+      settingsGroupDocs: '飞书文档',
+      setBridgeUnwatched: '接管未值守会话',
+      setBridgeUnwatchedDesc: '在没有网页客户端连接时，也接管未通过 /relay on 值守的会话。保守用法可关闭。',
+      setNotifyOnTurnEnd: '轮次结束通知',
+      setNotifyOnTurnEndDesc: '每轮结束时推送摘要。',
+      setNotifyOnError: '错误通知',
+      setNotifyOnErrorDesc: '出现错误时推送。',
+      setApprovalTimeoutMs: '审批超时（毫秒）',
+      setApprovalTimeoutMsDesc: '等待审批回复的超时；到点后按超时策略处理。',
+      setApprovalTimeoutAction: '审批超时策略',
+      setApprovalTimeoutActionDesc: '超时后拒绝（fail-closed）还是继续等待。',
+      setApprovalTimeoutActionReject: '拒绝',
+      setApprovalTimeoutActionWait: '继续等待',
+      setQuestionTimeoutMs: '提问超时（毫秒）',
+      setQuestionTimeoutMsDesc: '等待回答的超时；0 表示不限时。',
+      setFallbackDelayMs: '原生卡片回退延迟（毫秒）',
+      setFallbackDelayMsDesc: '原生卡片弹出后多久再推飞书；0 表示立即双推。',
+      setNativeTimeoutMs: '原生卡片等待上限（毫秒）',
+      setNativeTimeoutMsDesc: '原生卡片最多等待多久，之后回退到飞书。',
+      setBackgroundChars: '提问背景字符上限',
+      setBackgroundCharsDesc: '提问卡里背景信息的最大字符数（先去 Markdown）。',
+      setApprovalArgsChars: '审批参数展示字符数',
+      setApprovalArgsCharsDesc: '审批卡片里展示的命令参数字符数。',
+      setSummaryMode: '摘要方式',
+      setSummaryModeDesc: '规则摘要、优先宿主 LLM 或关闭摘要。',
+      setSummaryModeDigest: '仅规则摘要',
+      setSummaryModeAuto: '智能摘要',
+      setSummaryModeOff: '关闭摘要',
+      setSummaryMaxPoints: '摘要要点数',
+      setSummaryMaxPointsDesc: '结束通知与文档中最多保留几条要点。',
+      setSummaryPointChars: '每条要点字符数',
+      setSummaryPointCharsDesc: '每条要点的最大字符数。',
+      setDocMode: '飞书文档模式',
+      setDocModeDesc: '完整内容的归档方式：关闭、每会话一份或每会话每天一份。',
+      setDocModeOff: '关闭',
+      setDocModeSession: '每个会话一份',
+      setDocModeDaily: '每个会话每天一份',
+      setQuestionDoc: '提问写入文档',
+      setQuestionDocDesc: '提问也写进在线文档，并在卡片上附直达链接。',
+      setDocSectionChars: '文档正文最大字符数',
+      setDocSectionCharsDesc: '写入飞书文档的正文最大字符数。',
     }
     const en = {
       idle: 'Not watched',
@@ -94,6 +156,195 @@ window.__ModuleLoader__.load({
       close: 'Close',
       loading: 'Loading Feishu status…',
       actionFailed: 'Action failed: {error}',
+      settingsSummary: 'Common settings',
+      settingsIntro: 'Changes below apply immediately after saving. Advanced options remain in the plugin config file.',
+      settingsLoading: 'Loading settings…',
+      settingsUnavailable: 'Plugin settings are unavailable. Check that the plugin is enabled and the settings service is running.',
+      settingsReadOnly: 'Settings are read-only in this profile.',
+      settingsSave: 'Save',
+      settingsSaving: 'Saving…',
+      settingsSaved: 'Saved and applied immediately.',
+      settingsNoChanges: 'No changes to save.',
+      settingsSaveFailed: 'Save failed: the Host rejected these changes. Check the ranges and try again.',
+      settingsSaveError: 'Save failed: {error}',
+      settingsInvalid: 'Fix the highlighted fields first.',
+      settingsErrorNumber: '{field} must be a number.',
+      settingsErrorRange: '{field} must be between {min} and {max}.',
+      settingsErrorEnum: '{field} has an invalid value.',
+      settingsGroupRelay: 'Watch & notifications',
+      settingsGroupApproval: 'Approvals & timeouts',
+      settingsGroupSummary: 'Messages & summaries',
+      settingsGroupDocs: 'Feishu documents',
+      setBridgeUnwatched: 'Bridge unwatched sessions',
+      setBridgeUnwatchedDesc: 'Also handle sessions not watched with /relay on while no web client is connected. Turn off for conservative use.',
+      setNotifyOnTurnEnd: 'Turn-end notification',
+      setNotifyOnTurnEndDesc: 'Send a summary when a turn ends.',
+      setNotifyOnError: 'Error notification',
+      setNotifyOnErrorDesc: 'Send an alert when an error occurs.',
+      setApprovalTimeoutMs: 'Approval timeout (ms)',
+      setApprovalTimeoutMsDesc: 'How long to wait for an approval reply before applying the timeout action.',
+      setApprovalTimeoutAction: 'Approval timeout action',
+      setApprovalTimeoutActionDesc: 'Whether to reject (fail closed) or keep waiting after the timeout.',
+      setApprovalTimeoutActionReject: 'Reject',
+      setApprovalTimeoutActionWait: 'Keep waiting',
+      setQuestionTimeoutMs: 'Question timeout (ms)',
+      setQuestionTimeoutMsDesc: 'How long to wait for an answer; 0 means no limit.',
+      setFallbackDelayMs: 'Native-card fallback delay (ms)',
+      setFallbackDelayMsDesc: 'How long to wait after the native card before also sending to Feishu; 0 sends both immediately.',
+      setNativeTimeoutMs: 'Native-card wait cap (ms)',
+      setNativeTimeoutMsDesc: 'Maximum time to wait for the native card before falling back to Feishu.',
+      setBackgroundChars: 'Question background limit',
+      setBackgroundCharsDesc: 'Maximum background characters in a question card after stripping Markdown.',
+      setApprovalArgsChars: 'Approval argument excerpt',
+      setApprovalArgsCharsDesc: 'Number of command argument characters shown on an approval card.',
+      setSummaryMode: 'Summary mode',
+      setSummaryModeDesc: 'Rule-based digest, host LLM first, or no summary.',
+      setSummaryModeDigest: 'Digest only',
+      setSummaryModeAuto: 'Smart summary',
+      setSummaryModeOff: 'Off',
+      setSummaryMaxPoints: 'Summary bullet count',
+      setSummaryMaxPointsDesc: 'Maximum number of bullet points in notifications and documents.',
+      setSummaryPointChars: 'Summary bullet length',
+      setSummaryPointCharsDesc: 'Maximum characters per bullet point.',
+      setDocMode: 'Feishu document mode',
+      setDocModeDesc: 'How full content is archived: off, one per session, or one per session per day.',
+      setDocModeOff: 'Off',
+      setDocModeSession: 'One per session',
+      setDocModeDaily: 'One per session per day',
+      setQuestionDoc: 'Write questions to docs',
+      setQuestionDocDesc: 'Also write questions to the online doc and link it from the card.',
+      setDocSectionChars: 'Document body limit',
+      setDocSectionCharsDesc: 'Maximum characters written to a Feishu document section.',
+    }
+
+    const cap = value => value[0].toUpperCase() + value.slice(1)
+    const settingField = (key, kind, extra = {}) => ({
+      key,
+      kind,
+      labelKey: `set${cap(key)}`,
+      descriptionKey: `set${cap(key)}Desc`,
+      ...extra,
+    })
+    const settingNumber = (key, min, max) => settingField(key, 'number', { min, max })
+    const settingEnum = (key, values) => settingField(key, 'enum', {
+      options: values.map(value => ({ value, labelKey: `set${cap(key)}${cap(value)}` })),
+    })
+    const SETTINGS_GROUPS = [
+      {
+        id: 'relay',
+        titleKey: 'settingsGroupRelay',
+        fields: [
+          settingField('bridgeUnwatched', 'boolean'),
+          settingField('notifyOnTurnEnd', 'boolean'),
+          settingField('notifyOnError', 'boolean'),
+        ],
+      },
+      {
+        id: 'approval',
+        titleKey: 'settingsGroupApproval',
+        fields: [
+          settingNumber('approvalTimeoutMs', 1_000, 86_400_000),
+          settingEnum('approvalTimeoutAction', ['reject', 'wait']),
+          settingNumber('questionTimeoutMs', 0, 86_400_000),
+          settingNumber('fallbackDelayMs', 0, 600_000),
+          settingNumber('nativeTimeoutMs', 1_000, 86_400_000),
+        ],
+      },
+      {
+        id: 'summary',
+        titleKey: 'settingsGroupSummary',
+        fields: [
+          settingNumber('backgroundChars', 0, 100_000),
+          settingNumber('approvalArgsChars', 80, 100_000),
+          settingEnum('summaryMode', ['digest', 'auto', 'off']),
+          settingNumber('summaryMaxPoints', 1, 8),
+          settingNumber('summaryPointChars', 20, 200),
+        ],
+      },
+      {
+        id: 'docs',
+        titleKey: 'settingsGroupDocs',
+        fields: [
+          settingEnum('docMode', ['off', 'session', 'daily']),
+          settingField('questionDoc', 'boolean'),
+          settingNumber('docSectionChars', 500, 50_000),
+        ],
+      },
+    ]
+
+    function settingsDraft(values) {
+      const draft = {}
+      for (const group of SETTINGS_GROUPS) {
+        for (const field of group.fields) {
+          const value = values?.[field.key]
+          if (field.kind === 'boolean') draft[field.key] = value === true
+          else if (value === undefined || value === null) draft[field.key] = ''
+          else draft[field.key] = String(value)
+        }
+      }
+      return draft
+    }
+
+    function collectSettingsOps(draft, accepted) {
+      const ops = []
+      const errors = {}
+      for (const group of SETTINGS_GROUPS) {
+        for (const field of group.fields) {
+          const raw = draft?.[field.key]
+          let value
+          if (field.kind === 'boolean') {
+            if (typeof raw !== 'boolean') { errors[field.key] = { code: 'boolean' }; continue }
+            value = raw
+          } else if (field.kind === 'number') {
+            const text = typeof raw === 'string' ? raw.trim() : raw
+            if (text === '' || text === null || text === undefined) { errors[field.key] = { code: 'number' }; continue }
+            const parsed = Number(text)
+            if (!Number.isFinite(parsed)) { errors[field.key] = { code: 'number' }; continue }
+            if (parsed < field.min || parsed > field.max) {
+              errors[field.key] = { code: 'range', min: field.min, max: field.max }
+              continue
+            }
+            value = parsed
+          } else {
+            const candidate = raw
+            if (!field.options.some(option => option.value === candidate)) { errors[field.key] = { code: 'enum' }; continue }
+            value = candidate
+          }
+          const previous = accepted?.[field.key]
+          const unchanged = field.kind === 'number'
+            ? typeof previous === 'number' && previous === value
+            : previous === value
+          if (!unchanged) ops.push({ op: 'set', path: [field.key], value })
+        }
+      }
+      const ok = Object.keys(errors).length === 0
+      return { ok, ops: ok ? ops : [], errors }
+    }
+
+    async function submitSettings(form, draft, accepted) {
+      const result = collectSettingsOps(draft, accepted)
+      if (!result.ok) return { status: 'invalid', errors: result.errors }
+      if (result.ops.length === 0) return { status: 'unchanged' }
+      try {
+        const acceptedWrite = await form.mutate(result.ops, form.state?.revision)
+        return { status: acceptedWrite === true ? 'saved' : 'refused' }
+      } catch (error) {
+        return { status: 'failed', message: String(error instanceof Error ? error.message : error) }
+      }
+    }
+
+    function withoutError(errors, key) {
+      if (!(key in errors)) return errors
+      const next = { ...errors }
+      delete next[key]
+      return next
+    }
+
+    function settingErrorMessage(t, field, error) {
+      const name = t(field.labelKey)
+      if (error.code === 'number') return t('settingsErrorNumber', { field: name })
+      if (error.code === 'range') return t('settingsErrorRange', { field: name, min: error.min, max: error.max })
+      return t('settingsErrorEnum', { field: name })
     }
 
     /** One poller for the whole page; both slot entries read this store. */
@@ -598,12 +849,146 @@ window.__ModuleLoader__.load({
       }, toasts.map(item => h(Toast, { key: item.id, item, store, t, durationMs })))
     }
 
+    function RelaySettings({ form, t }) {
+      const state = form?.state
+      const accepted = state?.status === 'ready' ? state.value : undefined
+      const revision = state?.revision
+      const writable = state?.writable === true
+      const [draft, setDraft] = React.useState(() => accepted !== undefined ? settingsDraft(accepted) : null)
+      const [errors, setErrors] = React.useState({})
+      const [saving, setSaving] = React.useState(false)
+      const [notice, setNotice] = React.useState(null)
+
+      React.useEffect(() => {
+        if (accepted === undefined) return
+        setDraft(settingsDraft(accepted))
+        setErrors({})
+      }, [revision])
+
+      if (accepted === undefined || draft === null) {
+        const key = form === undefined || state?.status === 'loading' ? 'settingsLoading' : 'settingsUnavailable'
+        return h('div', { className: 'dfr-settings' },
+          h('p', { className: 'dfr-settings-note', role: 'status' }, t(key)))
+      }
+
+      const updateField = (key, value) => {
+        setDraft(current => current === null ? current : { ...current, [key]: value })
+        setErrors(current => withoutError(current, key))
+        setNotice(null)
+      }
+
+      const save = async () => {
+        if (form === undefined || accepted === undefined || draft === null || saving || !writable) return
+        setSaving(true)
+        setNotice(null)
+        const result = await submitSettings(form, draft, accepted)
+        setSaving(false)
+        if (result.status === 'invalid') {
+          setErrors(result.errors)
+          setNotice({ kind: 'error', text: t('settingsInvalid') })
+        } else if (result.status === 'unchanged') {
+          setErrors({})
+          setNotice({ kind: 'info', text: t('settingsNoChanges') })
+        } else if (result.status === 'saved') {
+          setErrors({})
+          setNotice({ kind: 'success', text: t('settingsSaved') })
+        } else if (result.status === 'refused') {
+          setErrors({})
+          setNotice({ kind: 'error', text: t('settingsSaveFailed') })
+        } else {
+          setErrors({})
+          setNotice({ kind: 'error', text: t('settingsSaveError', { error: result.message ?? '' }) })
+        }
+      }
+
+      const disabled = !writable || saving
+      const groups = SETTINGS_GROUPS.map(group => h('section', {
+        key: group.id,
+        className: 'dfr-settings-group',
+      },
+        h('h4', { className: 'dfr-settings-group-title' }, t(group.titleKey)),
+        h('div', { className: 'dfr-settings-fields' }, group.fields.map(field => {
+          const id = `dfr-setting-${field.key}`
+          const error = errors[field.key]
+          const message = error === undefined ? null : settingErrorMessage(t, field, error)
+          if (field.kind === 'boolean') {
+            return h('label', { key: field.key, className: 'dfr-setting-check', htmlFor: id },
+              h('input', {
+                id,
+                type: 'checkbox',
+                checked: draft[field.key] === true,
+                disabled,
+                onChange: event => updateField(field.key, event?.target?.checked === true),
+              }),
+              h('span', { className: 'dfr-setting-checktext' },
+                h('span', { className: 'dfr-setting-label' }, t(field.labelKey)),
+                h('span', { className: 'dfr-setting-desc' }, t(field.descriptionKey)),
+                message === null ? null : h('span', { className: 'dfr-setting-error', role: 'alert' }, message)))
+          }
+          const control = field.kind === 'number'
+            ? h('input', {
+                id,
+                className: 'dfr-setting-input',
+                type: 'number',
+                inputMode: 'numeric',
+                min: field.min,
+                max: field.max,
+                step: 'any',
+                value: draft[field.key] ?? '',
+                disabled,
+                'aria-invalid': error === undefined ? undefined : 'true',
+                onChange: event => updateField(field.key, event?.target?.value ?? ''),
+              })
+            : h('select', {
+                id,
+                className: 'dfr-setting-input',
+                value: draft[field.key] ?? '',
+                disabled,
+                'aria-invalid': error === undefined ? undefined : 'true',
+                onChange: event => updateField(field.key, event?.target?.value ?? ''),
+              }, field.options.map(option => h('option', { key: option.value, value: option.value }, t(option.labelKey))))
+          return h('div', { key: field.key, className: 'dfr-setting' },
+            h('label', { className: 'dfr-setting-label', htmlFor: id }, t(field.labelKey)),
+            control,
+            h('p', { className: 'dfr-setting-desc' }, t(field.descriptionKey)),
+            message === null ? null : h('p', { className: 'dfr-setting-error', role: 'alert' }, message))
+        }))
+      ))
+
+      return h('div', { className: 'dfr-settings', 'data-dfr-settings': '' },
+        h('p', { className: 'dfr-settings-intro' }, t('settingsIntro')),
+        writable ? null : h('p', { className: 'dfr-settings-note', role: 'status' }, t('settingsReadOnly')),
+        ...groups,
+        h('div', { className: 'dfr-settings-actions' },
+          h('button', {
+            type: 'button',
+            className: 'dfr-settings-save',
+            disabled: disabled,
+            onClick: () => { void save() },
+          }, saving ? t('settingsSaving') : t('settingsSave')),
+          notice === null ? null : h('span', {
+            className: `dfr-settings-notice dfr-settings-notice-${notice.kind}`,
+            role: notice.kind === 'error' ? 'alert' : 'status',
+          }, notice.text)))
+    }
+
+    function registerSettingsPage(ctx, t) {
+      return ctx.slots.inject(SETTINGS_SLOT.name, () => ctx.slots.register({
+        ...SETTINGS_SLOT,
+        locale: NS,
+      }, (props) => {
+        if (props?.view === 'summary') return t('settingsSummary')
+        return h(RelaySettings, { form: props?.form, t })
+      }))
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-feishu-relay: locale')
         const t = ctx.locale.bind(NS)
         const store = createStore()
+        ctx.effect(() => registerSettingsPage(ctx, t), 'dsh-feishu-relay: row settings')
 
         // Plugin-owned stylesheet: hover and expanded states cannot be expressed
         // as inline styles. Class names are namespaced so they cannot collide
@@ -678,6 +1063,55 @@ window.__ModuleLoader__.load({
               grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis;
               white-space: nowrap; color: var(--dsw-alias-label-tertiary);
             }
+            .dfr-settings { display: flex; flex-direction: column; gap: 16px; max-width: 720px; padding: 4px 0 8px; }
+            .dfr-settings-intro, .dfr-settings-note {
+              margin: 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px;
+            }
+            .dfr-settings-group { display: flex; flex-direction: column; gap: 8px; }
+            .dfr-settings-group-title {
+              margin: 0; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; line-height: 20px;
+            }
+            .dfr-settings-fields { display: flex; flex-direction: column; }
+            .dfr-setting { display: flex; flex-direction: column; gap: 5px; padding: 12px 0; }
+            .dfr-setting + .dfr-setting { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+            .dfr-setting-label { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; line-height: 18px; }
+            .dfr-setting-desc { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+            .dfr-setting-input {
+              box-sizing: border-box; width: 100%; height: 34px; padding: 0 12px;
+              border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md);
+              background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary);
+              font: inherit; font-size: 13px; line-height: 1.5;
+            }
+            .dfr-setting-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+            .dfr-setting-input:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+            .dfr-setting-input[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary); }
+            .dfr-setting-error { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }
+            .dfr-setting-check { display: flex; align-items: flex-start; gap: 10px; padding: 12px 0; cursor: pointer; }
+            .dfr-setting-check + .dfr-setting-check,
+            .dfr-setting-check + .dfr-setting,
+            .dfr-setting + .dfr-setting-check { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+            .dfr-setting-check input {
+              box-sizing: border-box; flex: none; width: 16px; height: 16px; margin: 2px 0 0;
+              accent-color: var(--dsw-alias-state-business-primary, #4f6ef7); cursor: pointer;
+            }
+            .dfr-setting-check input:disabled { cursor: default; }
+            .dfr-setting-checktext { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+            .dfr-setting-check input:disabled ~ .dfr-setting-checktext { color: var(--dsw-alias-label-tertiary); }
+            .dfr-settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding-top: 4px; }
+            .dfr-settings-save {
+              box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+              height: 36px; padding: 0 16px; border: none; border-radius: var(--dsw-radius-md);
+              background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground);
+              font: inherit; font-size: 14px; line-height: 22px; cursor: pointer;
+            }
+            .dfr-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+            .dfr-settings-save:disabled { cursor: not-allowed; opacity: 0.4; }
+            .dfr-settings-notice { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+            .dfr-settings-notice-error { color: var(--dsw-alias-state-error-primary); }
+            .dfr-settings-notice-success { color: var(--dsw-alias-state-success-primary); }
+            @media (pointer: coarse) {
+              .dfr-settings-save { min-height: 44px; }
+            }
           `
           document.head.appendChild(sheet)
           return () => { sheet.remove() }
@@ -734,6 +1168,17 @@ window.__ModuleLoader__.load({
         }, () => h(PanelOverlay, { store, t }))), 'dsh-feishu-relay: panel')
 
         ctx.logger?.info?.('[dsh-feishu-relay] web half mounted')
+      },
+      __testing: {
+        PACKAGE,
+        ROW_ID,
+        SETTINGS_SLOT,
+        SETTINGS_GROUPS,
+        settingsDraft,
+        collectSettingsOps,
+        submitSettings,
+        registerSettingsPage,
+        dictionaries: { zh, en },
       },
     }
   },

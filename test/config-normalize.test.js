@@ -38,3 +38,26 @@ test('schema 声明的默认值与 normalizeSettings 完全一致', () => {
     else assert.deepEqual(defaults[key], node.meta.default, key)
   }
 })
+
+test('volatile 字段输出为实时读取的属性，值变化后立即反映', () => {
+  let backgroundChars = 200
+  const held = { get: () => backgroundChars }
+  const settings = normalizeSettings({ backgroundChars: held, approvalArgsChars: { get: () => 900 }, custom: 7 })
+  assert.equal(settings.backgroundChars, 200)
+  assert.equal(settings.approvalArgsChars, 900)
+  backgroundChars = 350
+  assert.equal(settings.backgroundChars, 350)
+  assert.equal(settings.custom, 7)
+  assert.ok(Object.keys(settings).includes('backgroundChars'))
+})
+
+test('volatile 引用取不到值或为空值时仍回落到默认值', () => {
+  const settings = normalizeSettings({
+    approvalTimeoutMs: { get: () => undefined },
+    summaryMode: { get: () => null },
+    docSectionChars: { get: () => 0 },
+  })
+  assert.equal(settings.approvalTimeoutMs, 600000)
+  assert.equal(settings.summaryMode, 'auto')
+  assert.equal(settings.docSectionChars, 0)
+})

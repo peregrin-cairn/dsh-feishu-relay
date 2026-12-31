@@ -9,7 +9,12 @@ test('an empty config validates and keeps unknown keys', () => {
 
 test('the schema exposes the Standard Schema face Cordis uses', () => {
   assert.equal(Config['~standard'].version, 1)
-  assert.deepEqual(Config['~standard'].validate({}), { value: {} })
+  const result = Config['~standard'].validate({})
+  assert.equal(result.issues, undefined)
+  assert.equal(typeof result.value.bridgeUnwatched.get, 'function')
+  assert.equal(result.value.bridgeUnwatched.get(), true)
+  assert.equal(typeof result.value.approvalTimeoutAction.get, 'function')
+  assert.equal(result.value.approvalTimeoutAction.get(), 'reject')
 })
 
 test('the schema exposes the native Schemastery marker DSH projects forms from', () => {
@@ -119,4 +124,52 @@ test('interactiveCards 默认开启且可关闭', () => {
   assert.equal(Config.dict.interactiveCards.meta.default, true)
   assert.equal(normalizeSettings({}).interactiveCards, true)
   assert.equal(normalizeSettings({ interactiveCards: false }).interactiveCards, false)
+})
+
+test('常用设置字段标记为 volatile 以支持插件页即时编辑', () => {
+  const live = [
+    'bridgeUnwatched', 'notifyOnTurnEnd', 'notifyOnError',
+    'approvalTimeoutMs', 'approvalTimeoutAction', 'questionTimeoutMs',
+    'fallbackDelayMs', 'nativeTimeoutMs',
+    'backgroundChars', 'approvalArgsChars',
+    'summaryMode', 'summaryMaxPoints', 'summaryPointChars',
+    'docMode', 'questionDoc', 'docSectionChars',
+  ]
+  for (const key of live) {
+    assert.equal(Config.dict[key].meta.volatile, true, `${key} must be volatile`)
+  }
+  for (const key of ['interactiveCards', 'larkCli', 'cwd', 'stateDir', 'watchedSessions', 'safeCommands', 'attachFiles', 'webPollMs']) {
+    assert.notEqual(Config.dict[key].meta.volatile, true, `${key} must stay an ordinary config field`)
+  }
+})
+
+test('schema 与 DSH settings 和 loader 的 Schemastery 兼容面一致', () => {
+  assert.equal(Config['~standard'].vendor, 'schemastery')
+  assert.equal(typeof Config.toJSON, 'function')
+  const live = Object.entries(Config.dict).filter(([, node]) => node.meta.volatile === true).map(([key]) => key)
+  for (const key of live) {
+    const node = Config.dict[key]
+    assert.equal(typeof node.toJSON, 'function', key)
+    const envelope = node.toJSON()
+    assert.equal(typeof envelope.uid, 'number', key)
+    assert.equal(typeof envelope.refs, 'object', key)
+    assert.equal(envelope.refs[envelope.uid].meta.volatile, true, key)
+    assert.equal(typeof node[Symbol.for('schemastery')], 'boolean', key)
+  }
+  const envelope = Config.toJSON()
+  assert.equal(typeof envelope.uid, 'number')
+  assert.equal(typeof envelope.refs, 'object')
+})
+
+test('~standard 输出可更新的 Volatile 引用，普通字段保持普通值', () => {
+  const result = Config['~standard'].validate({ bridgeUnwatched: false, larkCli: 'C:/lark-cli.exe' })
+  assert.equal(result.issues, undefined)
+  assert.equal(result.value.larkCli, 'C:/lark-cli.exe')
+  assert.equal(result.value.bridgeUnwatched.get(), false)
+  const write = Symbol.for('cosmokit.volatile.write')
+  assert.equal(typeof result.value.bridgeUnwatched[write], 'function')
+  const settings = normalizeSettings(result.value)
+  assert.equal(settings.bridgeUnwatched, false)
+  result.value.bridgeUnwatched[write](true)
+  assert.equal(settings.bridgeUnwatched, true)
 })
