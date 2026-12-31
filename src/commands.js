@@ -162,7 +162,10 @@ async function askWhichSession(event, bridge, listSessions, remember) {
   remember(sessions)
   const lines = ['要发给哪个任务？', '引用某条消息回复，或回复编号：']
   sessions.forEach((item, index) => {
-    const title = oneLine(item.title) || oneLine(String(item.cwd ?? '').split(/[\\/]/).pop()) || '会话'
+    const title = oneLine(item.title)
+      || oneLine(item?.projections?.values?.title)
+      || oneLine(String(item.cwd ?? '').split(/[\\/]/).pop())
+      || '会话'
     lines.push(`${index + 1}) ${title} · ${String(item.sessionId).slice(-8)}`)
   })
   await safeReply(bridge, String(event.message_id ?? ''), lines.join('\n'))

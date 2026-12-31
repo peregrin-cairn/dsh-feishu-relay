@@ -45,6 +45,22 @@ test('未引用且无唯一待答问题：反问会话编号', async () => {
   assert.ok(replies[0].includes('哪个任务'))
 })
 
+test('反问会话编号时使用列表行携带的投影标题', async () => {
+  const replies = []
+  const inbound = createInbound({
+    ...base(),
+    listSessions: async () => [{
+      sessionId: 's1',
+      cwd: '/x/proj',
+      projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '真实标题' } },
+    }],
+    bridge: { reply: async (mid, text) => replies.push(text) },
+    prompt: async () => {},
+  })
+  await inbound(event(), undefined)
+  assert.ok(replies[0].includes('真实标题'), replies[0])
+})
+
 test('引用值守回执的回复投递到该回执的会话', async () => {
   // The watch notice tells the reader to quote it and reply; that card is not a
   // pending request, so it is resolved through the recorded outbound messages.

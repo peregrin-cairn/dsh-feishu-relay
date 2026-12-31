@@ -26,7 +26,7 @@ https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.jso
 
 | 条件 | 怎么做 |
 |---|---|
-| DSH `0.2.3-alpha.3` 起的 `0.2.x` **和** `0.3.x` | 声明在 `package.json` 的 `engines.dsh`（`>=0.2.3-alpha.3 <0.4.0-0`）。两条线上的版本都兼容，`0.4` 起需要重新核对接口 |
+| DSH `0.2.3-alpha.3` 起的 `0.2.x`、`0.3.x` **和** `0.4.x` | 声明在 `package.json` 的 `engines.dsh`（`>=0.2.3-alpha.3 <0.5.0-0`）。三条线上的版本都兼容，`0.5` 起需要重新核对接口 |
 | 官方飞书连接器插件 `@deepseek-ai/dsh-feishu` | 装上它，它负责安装 `lark-cli`；本插件复用那一份（`src/lark-cli.js`） |
 | 你自己的飞书企业自建应用 | 到 [飞书开放平台](https://open.feishu.cn/) 创建，开通机器人能力，拿到 App ID / Secret |
 | 回调配置（交互卡片按钮需要） | 在应用后台「事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（复用长连接，需要 `im:message:readonly` 权限）。未开启时按钮不响应，但引用回复仍可用；也可设 `interactiveCards: false` 完全回退纯文本卡 |

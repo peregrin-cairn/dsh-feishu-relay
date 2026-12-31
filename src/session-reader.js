@@ -11,6 +11,11 @@ function textOf(content) {
     .trim()
 }
 
+/** A tool result names its call at `data.callId` before DSH 0.4 and `data.message.toolCallId` from 0.4 on. */
+function resultCallId(event) {
+  return event.data?.message?.toolCallId ?? event.data?.callId
+}
+
 /**
  * Reads one session's event page for every consumer in the plugin.
  *
@@ -110,7 +115,7 @@ export function createSessionReader({
       const events = await readEvents(sessionId, 120)
       const results = new Set(events
         .filter(event => event.type === 'tool/result')
-        .map(event => String(event.data?.callId)))
+        .map(event => String(resultCallId(event))))
       if (callId !== undefined) {
         const hit = events.find(event =>
           event.type === 'tool/call' && String(event.data?.callId) === String(callId))

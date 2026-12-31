@@ -131,7 +131,7 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
         try { onEvent?.(event) } catch (error) { log('warn', `handler failed: ${String(error)}`) }
       }
     })
-    child.done.then((outcome) => {
+    const onDone = (outcome, failure) => {
       if (myGeneration !== consumer.generation) return
       consumer.handle = undefined
       consumer.ready = false
@@ -143,13 +143,19 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
         return
       }
       const delay = Math.min(500 * 2 ** (consumer.failures - 1), 8000)
-      log('warn', `event channel (${consumer.key}) exited (${String(outcome.exitCode)}); retry in ${delay}ms`)
+      log('warn', failure === undefined
+        ? `event channel (${consumer.key}) exited (${String(outcome?.exitCode)}); retry in ${delay}ms`
+        : `event channel (${consumer.key}) failed (${String(failure)}); retry in ${delay}ms`)
       consumer.timer = setTimeout(() => {
         if (myGeneration !== consumer.generation) return
         consumer.timer = undefined
         spawnConsumer(consumer)
       }, delay)
-    })
+    }
+    child.done.then(
+      outcome => onDone(outcome, undefined),
+      error => onDone(undefined, error),
+    )
   }
 
   function stopOne(consumer) {

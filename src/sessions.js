@@ -15,8 +15,15 @@ export function createSessionLookup({ sessionController, signal = () => new Abor
     const id = String(sessionId)
     try {
       const item = (await list()).find(row => String(row.sessionId) === id)
+      // DSH 0.4 carries the title on the session-list row's projection hints;
+      // reading that first avoids a second host call and still falls back to the
+      // full projections read on hosts that omit the hint.
+      const hinted = item?.projections?.values?.title
+      if (typeof hinted === 'string' && hinted !== '') return hinted
       const projection = await sessionController.projections({ sessionId: id }, signal()).catch(() => undefined)
-      return projection?.values?.title ?? item?.cwd?.split(/[\\/]/).pop() ?? id.slice(-8)
+      const projected = projection?.values?.title
+      if (typeof projected === 'string' && projected !== '') return projected
+      return item?.cwd?.split(/[\\/]/).pop() ?? id.slice(-8)
     } catch {
       return id.slice(-8)
     }

@@ -43,3 +43,31 @@ test('backgroundChars=0 时不返回提问背景', async () => {
   const reader = createSessionReader({ sessionsApi, workdir: process.cwd(), config: { backgroundChars: 0 } })
   assert.equal(await reader.contextTail('s1'), undefined)
 })
+
+test('DSH 0.4 的 tool/result 用 message.toolCallId 判断已完成调用', async () => {
+  const sessionsApi = {
+    events: async () => ({
+      records: [
+        { event: { type: 'tool/call', data: { callId: 'c1', name: 'pwsh', arguments: '{"command":"a"}' } } },
+        { event: { type: 'tool/result', data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: 'done' }] } } } },
+        { event: { type: 'tool/call', data: { callId: 'c2', name: 'pwsh', arguments: '{"command":"b"}' } } },
+      ],
+    }),
+  }
+  const reader = createSessionReader({ sessionsApi, workdir: process.cwd(), config: {} })
+  assert.equal(await reader.lookupArgs(undefined, 's1', 'pwsh'), '{"command":"b"}')
+})
+
+test('旧版 tool/result 的 data.callId 仍能识别已完成调用', async () => {
+  const sessionsApi = {
+    events: async () => ({
+      records: [
+        { event: { type: 'tool/call', data: { callId: 'c1', name: 'pwsh', arguments: '{"command":"a"}' } } },
+        { event: { type: 'tool/result', data: { callId: 'c1' } } },
+        { event: { type: 'tool/call', data: { callId: 'c2', name: 'pwsh', arguments: '{"command":"b"}' } } },
+      ],
+    }),
+  }
+  const reader = createSessionReader({ sessionsApi, workdir: process.cwd(), config: {} })
+  assert.equal(await reader.lookupArgs(undefined, 's1', 'pwsh'), '{"command":"b"}')
+})

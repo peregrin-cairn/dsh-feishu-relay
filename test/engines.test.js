@@ -9,24 +9,24 @@
  *    `>=0.3.0 <0.4.0-0`, and a plain `^0.3.0` therefore **rejects** `0.3.0-rc.1`,
  *    because a prerelease sorts below its release.
  * 2. `includePrerelease` stops prereleases being dropped for their version tuple, but
- *    it does **not** bound them: under `<0.4.0`, the prerelease `0.4.0-alpha.1` sorts
- *    *below* `0.4.0` and is accepted. The upper bound has to be `0.4.0-0`, the lowest
- *    possible `0.4.0` prerelease, to exclude that whole line.
+ *    it does **not** bound them: under `<0.5.0`, the prerelease `0.5.0-alpha.1` sorts
+ *    *below* `0.5.0` and is accepted. The upper bound has to be `0.5.0-0`, the lowest
+ *    possible `0.5.0` prerelease, to exclude that whole line.
  * 3. A caret cannot express this range at all: one caret must span two minors
- *    (`0.2` and `0.3`), which no `^` covers.
+ *    (`0.2` through `0.4`), which no `^` covers.
  *
- * So the range is written explicitly: `>=0.2.3-alpha.3 <0.4.0-0`.
+ * So the range is written explicitly: `>=0.2.3-alpha.3 <0.5.0-0`.
  *
  * Why the low bound stays `0.2.3-alpha.3`: that is the first 0.2.3 host the plugin
- * works on, and the host API surfaces this plugin uses are unchanged across the 0.2.3
- * and 0.3 lines — `typertGateway.hasLiveClient()`, `sessionController`
+ * works on, and the host API surfaces this plugin uses are unchanged across the 0.2.3,
+ * 0.3 and 0.4 lines — `typertGateway.hasLiveClient()`, `sessionController`
  * (`list`/`events`/`projections`/`prompt`/`cancel`), `webServer.register`,
  * `agentDefaultModel.currentSelection()`, `ctx.agents.get()`, the
  * `user-questions/request` and `approval/request` waterfalls, the
  * `api-session/status` and `api-session/error` events, and the
  * `conversation.composer.dock` / `shell.overlay` client slots. Verified against the
- * 0.2.3-alpha.4 and 0.3.0-alpha.1 upgrade guides and by inspecting the running
- * 0.3.0-rc.1 host, so one range legitimately covers both.
+ * 0.2.3-alpha.4, 0.3.0-alpha.1 and the 0.3→0.4.1 upgrade guides and by inspecting
+ * the running 0.4.1-alpha.1 host, so one range legitimately covers all three.
  *
  * The expected accept/reject table below was cross-checked against real `semver`
  * with `includePrerelease: true`; the local evaluator only implements the two
@@ -47,14 +47,15 @@ function rangeSatisfies(version, expression = range) {
   return compareSemver(version, match[1]) >= 0 && compareSemver(version, match[2]) < 0
 }
 
-test('the range spans the 0.2.3 and 0.3 lines and stops before 0.4', () => {
-  assert.equal(range, '>=0.2.3-alpha.3 <0.4.0-0')
+test('the range spans the 0.2.3 through 0.4 lines and stops before 0.5', () => {
+  assert.equal(range, '>=0.2.3-alpha.3 <0.5.0-0')
 })
 
-test('both host lines are accepted, release or prerelease', () => {
+test('all three host lines are accepted, release or prerelease', () => {
   for (const version of [
     '0.2.3-alpha.3', '0.2.3-alpha.4', '0.2.3-rc.1', '0.2.3', '0.2.9',
     '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1', '0.3.99',
+    '0.4.0-alpha.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.1', '0.4.1', '0.4.99',
   ]) {
     assert.equal(rangeSatisfies(version), true, version)
   }
@@ -62,7 +63,7 @@ test('both host lines are accepted, release or prerelease', () => {
 
 test('the running host is accepted', () => {
   // Whatever this checkout runs must be inside the range it declares.
-  assert.equal(rangeSatisfies('0.3.0-rc.1'), true)
+  assert.equal(rangeSatisfies('0.4.1-alpha.1'), true)
 })
 
 test('anything below the 0.2.3 floor is refused', () => {
@@ -71,17 +72,17 @@ test('anything below the 0.2.3 floor is refused', () => {
   }
 })
 
-test('the whole 0.4 line is refused, prerelease or not', () => {
-  for (const version of ['0.4.0-0', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0', '0.4.1', '1.0.0']) {
+test('the whole 0.5 line is refused, prerelease or not', () => {
+  for (const version of ['0.5.0-0', '0.5.0-alpha.1', '0.5.0-rc.1', '0.5.0', '0.5.1', '1.0.0']) {
     assert.equal(rangeSatisfies(version), false, version)
   }
 })
 
-test('a plain <0.4.0 upper bound would let 0.4.0 prereleases through', () => {
+test('a plain <0.5.0 upper bound would let 0.5.0 prereleases through', () => {
   // Pinned because it is the subtle half of the range: `includePrerelease` keeps
-  // prereleases eligible, and 0.4.0-alpha.1 sorts below 0.4.0.
-  assert.equal(rangeSatisfies('0.4.0-alpha.1', '>=0.2.3-alpha.3 <0.4.0'), true)
-  assert.equal(rangeSatisfies('0.4.0-alpha.1', '>=0.2.3-alpha.3 <0.4.0-0'), false)
+  // prereleases eligible, and 0.5.0-alpha.1 sorts below 0.5.0.
+  assert.equal(rangeSatisfies('0.5.0-alpha.1', '>=0.2.3-alpha.3 <0.5.0'), true)
+  assert.equal(rangeSatisfies('0.5.0-alpha.1', '>=0.2.3-alpha.3 <0.5.0-0'), false)
 })
 
 test('a caret could not express this range', () => {
