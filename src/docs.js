@@ -411,19 +411,20 @@ function comparable(text) {
 /**
  * Drops body paragraphs the reader has already read.
  *
- * The turn body opens by restating whatever the summary says, so without this the
- * page shows every conclusion twice. `minChars` guards against deleting a
- * genuinely different paragraph that happens to share a short opening.
+ * The turn body sometimes opens by restating the summary. Only a paragraph that a
+ * summary point covers in full is redundant; when a point is merely a truncated
+ * excerpt of a longer body paragraph, deleting that paragraph would erase the
+ * detail the summary was drawn from. `minChars` guards against short accidents.
  */
 export function dedupeParagraphs(body, points = [], { minChars = 8 } = {}) {
-  const keys = points
-    .map((point) => comparable(point).slice(0, 12))
-    .filter((key) => key.length >= minChars)
+  const summaries = points
+    .map((point) => comparable(point))
+    .filter((summary) => summary.length >= minChars)
   return mapProse(body, (prose) => prose
     .split(/\n{2,}/)
     .filter((block) => {
       const flat = comparable(block)
-      if (keys.some((key) => flat.startsWith(key))) return false
+      if (flat !== '' && summaries.some((summary) => summary.startsWith(flat))) return false
       const trimmed = block.trim()
       if (trimmed.length < 80 && PROCESS_ONLY.test(trimmed)) return false
       return trimmed !== ''

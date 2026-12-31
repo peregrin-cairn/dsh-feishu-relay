@@ -460,6 +460,15 @@ test('正文去重：与要点开头相同的段落不再重复出现', () => {
   assert.ok(out.includes('把映射落盘到 state.json'), out)
 })
 
+test('正文去重：要点只是正文段落的截短摘要时保留完整段落', () => {
+  const full = '可按「纯小修 + 补测试」和「需口径/跨文件影响」两批处理：上述第 1–29 条绝大多数是局部小修（其中权限缓存刷新、改名原子性、`gh-pages`+lockfile 清理需单独评估）；5 条待确认口径项建议维持原记录，由你决定是否调整原型口径。'
+  const point = '可按「纯小修 + 补测试」和「需口径/跨文件影响」两批处理：上述第 1–29 条绝大多数是局部小修（其中权限缓存刷新、…'
+  const body = ['### 建议', '', full].join('\n')
+  const out = dedupeParagraphs(body, [point])
+  assert.ok(out.includes('### 建议'), out)
+  assert.ok(out.includes(full), out)
+})
+
 test('正文去重：纯过程话短段落被丢弃，长段保留', () => {
   const out = dedupeParagraphs('确认了，这是个真 bug。\n\n我先看一下日志再说。', [])
   assert.equal(out, '')
