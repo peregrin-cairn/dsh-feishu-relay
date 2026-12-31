@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     const PANEL_ROWS = 200
     const PACKAGE = 'dsh-feishu-relay'
     const ROW_ID = 'dsh-feishu-relay'
-    const SETTINGS_SLOT = { name: 'plugins.row.config', key: `${PACKAGE}#${ROW_ID}` }
+    const SETTINGS_SLOT = { name: 'plugins.bundle.config', key: PACKAGE }
 
     /** Fill follows the state; the ring stays neutral so only the fill changes. */
     const DOT_FILL = {
@@ -849,8 +849,21 @@ window.__ModuleLoader__.load({
       }, toasts.map(item => h(Toast, { key: item.id, item, store, t, durationMs })))
     }
 
+    function useConfigFormSnapshot(form) {
+      const [snapshot, setSnapshot] = React.useState(() => form.getSnapshot())
+      React.useEffect(() => {
+        let current = true
+        setSnapshot(form.getSnapshot())
+        const unsubscribe = form.subscribe(() => {
+          if (current) setSnapshot(form.getSnapshot())
+        })
+        return () => { current = false; unsubscribe() }
+      }, [form])
+      return snapshot
+    }
+
     function RelaySettings({ form, t }) {
-      const state = form?.state
+      const state = useConfigFormSnapshot(form)
       const accepted = state?.status === 'ready' ? state.value : undefined
       const revision = state?.revision
       const writable = state?.writable === true
@@ -866,7 +879,7 @@ window.__ModuleLoader__.load({
       }, [revision])
 
       if (accepted === undefined || draft === null) {
-        const key = form === undefined || state?.status === 'loading' ? 'settingsLoading' : 'settingsUnavailable'
+        const key = state?.status === 'loading' || state === undefined ? 'settingsLoading' : 'settingsUnavailable'
         return h('div', { className: 'dfr-settings' },
           h('p', { className: 'dfr-settings-note', role: 'status' }, t(key)))
       }
@@ -881,7 +894,11 @@ window.__ModuleLoader__.load({
         if (form === undefined || accepted === undefined || draft === null || saving || !writable) return
         setSaving(true)
         setNotice(null)
-        const result = await submitSettings(form, draft, accepted)
+        const pageForm = {
+          state: { revision },
+          mutate: (ops, expectedRevision) => form.mutate(ops, expectedRevision),
+        }
+        const result = await submitSettings(pageForm, draft, accepted)
         setSaving(false)
         if (result.status === 'invalid') {
           setErrors(result.errors)
@@ -972,23 +989,24 @@ window.__ModuleLoader__.load({
           }, notice.text)))
     }
 
-    function registerSettingsPage(ctx, t) {
-      return ctx.slots.inject(SETTINGS_SLOT.name, () => ctx.slots.register({
+    function registerSettingsPage(ctx, t, form) {
+      return ctx.configForms.whileServed([ROW_ID], () => ctx.slots.inject(SETTINGS_SLOT.name, () => ctx.slots.register({
         ...SETTINGS_SLOT,
         locale: NS,
       }, (props) => {
         if (props?.view === 'summary') return t('settingsSummary')
-        return h(RelaySettings, { form: props?.form, t })
-      }))
+        return h(RelaySettings, { form, t })
+      })))
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'configForms'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-feishu-relay: locale')
         const t = ctx.locale.bind(NS)
         const store = createStore()
-        ctx.effect(() => registerSettingsPage(ctx, t), 'dsh-feishu-relay: row settings')
+        const settingsForm = ctx.configForms.get(ROW_ID)
+        ctx.effect(() => registerSettingsPage(ctx, t, settingsForm), 'dsh-feishu-relay: settings tab')
 
         // Plugin-owned stylesheet: hover and expanded states cannot be expressed
         // as inline styles. Class names are namespaced so they cannot collide

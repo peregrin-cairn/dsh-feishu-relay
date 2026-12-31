@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { Config } from '../src/config.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 function loadClient() {
   let definition
@@ -180,38 +181,57 @@ test('Host 拒绝或传输失败时如实返回', async () => {
   assert.equal(failed.message, 'network down')
 })
 
-test('行配置页注册到 plugins.row.config，key 为包名#行 id', () => {
+test('浏览器插件注入 configForms 并依赖插件管理与设置客户端服务', () => {
+  assert.ok(client.inject.includes('configForms'))
+  const inject = manifest.dsh?.client?.inject ?? []
+  assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'))
+  assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-settings'))
+})
+
+test('设置页签配置页注册到 plugins.bundle.config，并等待 settings 命名空间被服务', () => {
   const injected = []
   const registrations = []
+  const whileServedCalls = []
+  let serve
   const ctx = {
+    configForms: {
+      whileServed(namespaces, register) {
+        whileServedCalls.push(namespaces)
+        serve = register
+        return 'while-served-dispose'
+      },
+    },
     slots: {
       inject: (name, callback) => { injected.push(name); return callback() },
-      register: (options, render) => { registrations.push({ options, render }); return 'dispose' },
+      register: (options, render) => { registrations.push({ options, render }); return 'slot-dispose' },
     },
   }
-  const dispose = testing.registerSettingsPage(ctx, key => `T:${key}`)
-  assert.equal(dispose, 'dispose')
-  assert.deepEqual(injected, ['plugins.row.config'])
+  const form = { name: 'shared-form' }
+  const dispose = testing.registerSettingsPage(ctx, key => `T:${key}`, form)
+  assert.equal(dispose, 'while-served-dispose')
+  assert.deepEqual(whileServedCalls, [['dsh-feishu-relay']])
+  assert.deepEqual(injected, [])
+  serve()
+  assert.deepEqual(injected, ['plugins.bundle.config'])
   assert.equal(registrations.length, 1)
   assert.deepEqual(registrations[0].options, {
-    name: 'plugins.row.config',
-    key: 'dsh-feishu-relay#dsh-feishu-relay',
+    name: 'plugins.bundle.config',
+    key: 'dsh-feishu-relay',
     locale: 'feishuRelay',
   })
   const render = registrations[0].render
   assert.equal(render({ view: 'summary' }), 'T:settingsSummary')
-  const form = { state: { revision: 0 }, mutate: async () => true }
-  const page = render({ view: 'page', form })
+  const page = render({ view: 'page' })
   assert.equal(page.type.name, 'RelaySettings')
   assert.equal(page.props.form, form)
 })
 
-test('client.js 实际注册了行配置页', () => {
+test('client.js 实际注册了设置页签配置页', () => {
   assert.deepEqual(testing.SETTINGS_SLOT, {
-    name: 'plugins.row.config',
-    key: 'dsh-feishu-relay#dsh-feishu-relay',
+    name: 'plugins.bundle.config',
+    key: 'dsh-feishu-relay',
   })
-  assert.match(source, /name:\s*'plugins\.row\.config'/)
-  assert.match(source, /ctx\.slots\.inject\(SETTINGS_SLOT\.name/)
-  assert.match(source, /registerSettingsPage\(ctx, t\)/)
+  assert.match(source, /name:\s*'plugins\.bundle\.config'/)
+  assert.match(source, /configForms\.whileServed\(/)
+  assert.match(source, /registerSettingsPage\(ctx, t, /)
 })

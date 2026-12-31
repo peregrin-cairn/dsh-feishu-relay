@@ -5,12 +5,12 @@
 
 配置有两种改法：
 
-- **插件页即时设置**：打开 **设置 → 插件 → `dsh-feishu-relay` → 设置页签 → 包含的组件 → `dsh-feishu-relay` 行的「配置」**。下面列出的 16 项可以直接改，点「保存」后由 Host 校验并立即生效，无需重启插件。
+- **插件页即时设置**：打开 **设置 → 插件 → `dsh-feishu-relay`**，在**概述**左边的**设置**页签中会直接显示下面列出的 16 项设置，可以直接改，点「保存」后由 Host 校验并立即生效，无需重启插件。
 - **配置文件**：其余字段写在 profile 的 `cordis.patch.yml` 里，改完在插件页把 `dsh-feishu-relay` 关再开；网页端两项（`webPollMs` / `webToastMs`）改完刷新页面即可。
 
 ## 插件页即时设置
 
-以下 16 项在 schema 中声明为 volatile，可在插件页的 `dsh-feishu-relay` 行配置页编辑；保存会写入 profile patch，并直接更新运行中的值：
+以下 16 项在 schema 中声明为 volatile，可在插件详情的**设置**页签直接编辑；保存会写入 profile patch，并直接更新运行中的值：
 
 - 值守与通知：`bridgeUnwatched`、`notifyOnTurnEnd`、`notifyOnError`
 - 审批与超时：`approvalTimeoutMs`、`approvalTimeoutAction`、`questionTimeoutMs`、`fallbackDelayMs`、`nativeTimeoutMs`

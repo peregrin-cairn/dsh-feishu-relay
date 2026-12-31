@@ -222,7 +222,7 @@ node scripts/reload-and-verify.mjs --dry-run
 
 完整配置说明（默认值、取值约定、常用配方、排错对照）见 **[docs/configuration.md](docs/configuration.md)**。
 
-常用设置可以直接在插件页修改：打开 **设置 → 插件 → `dsh-feishu-relay`** 的**设置**页签，在「包含的组件」中点击 `dsh-feishu-relay` 行的**配置**，可编辑以下 16 项，点**保存**后立即生效：
+常用设置可以直接在插件页修改：打开 **设置 → 插件 → `dsh-feishu-relay`**，在**概述**左边的**设置**页签中会直接显示以下 16 项设置，点**保存**后立即生效：
 
 - 值守与通知：`bridgeUnwatched`、`notifyOnTurnEnd`、`notifyOnError`
 - 审批与超时：`approvalTimeoutMs`、`approvalTimeoutAction`、`questionTimeoutMs`、`fallbackDelayMs`、`nativeTimeoutMs`
@@ -253,7 +253,7 @@ node scripts/reload-and-verify.mjs --dry-run
 
 安装：见上文的「安装」一节（加索引后从 **Discover** 安装，才能一键升级）。
 
-配置：常用 16 项可在插件详情 → 设置 → 包含的组件 → `dsh-feishu-relay` 行的**配置**里修改；其余项用 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 里同 id 的行覆盖 `config`（**整体替换**），再在插件页把 `dsh-feishu-relay` 关再开。
+配置：常用 16 项可在插件详情 → **设置**页签中直接修改；其余项用 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 里同 id 的行覆盖 `config`（**整体替换**），再在插件页把 `dsh-feishu-relay` 关再开。
 
 然后在会话里 `/relay on`；用插件页表单改的设置保存后即时生效，无需再关开。
 
