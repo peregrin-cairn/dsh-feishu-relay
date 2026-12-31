@@ -224,3 +224,24 @@ test('多选提问发送表单卡片，提交后更新卡片', async () => {
   assert.equal(updated.length, 1)
   assert.deepEqual(out, { answers: [{ id: 'q', selected: ['甲', '乙'] }] })
 })
+
+test('卡片回调不可用时单选提问降级为纯文本卡', async () => {
+  const sent = []
+  const bridge = {
+    cardsUsable: () => false,
+    sendCard: async (card) => { sent.push(['card', card]); return { data: { message_id: 'om_card' } } },
+    send: async (text) => { sent.push(['text', text]); return { data: { message_id: 'om_text' } } },
+    reply: async () => ({}),
+  }
+  const responder = createQuestionResponder({
+    shouldHandle: () => true, bridge, state: store(), config: { interactiveCards: true },
+    waitForAnswer: async () => '1',
+  })
+  await responder({
+    agent: { session: { id: 's1' } },
+    questions: [{ id: 'q', options: [{ label: '甲' }, { label: '乙' }] }],
+  }, async () => {})
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][0], 'text')
+  assert.equal(typeof sent[0][1], 'string')
+})

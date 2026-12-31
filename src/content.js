@@ -39,6 +39,7 @@ export function withContent(bridge, {
   return {
     get ready() { return bridge.ready },
     isReady() { return bridge.isReady() },
+    cardsUsable() { return typeof bridge.cardsUsable === 'function' ? bridge.cardsUsable() : undefined },
     start() { bridge.start() },
     restart() { return bridge.restart?.() },
     stop() { bridge.stop() },

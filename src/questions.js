@@ -83,6 +83,7 @@ export function createQuestionResponder({
         const useCard = config?.interactiveCards !== false
           && canUseQuestionCard(question)
           && typeof bridge.sendCard === 'function'
+          && (typeof bridge.cardsUsable !== 'function' || bridge.cardsUsable() !== false)
         const actionBase = { action: 'question', requestId, questionId: question.id }
         const cardJson = useCard
           ? buildQuestionCard({

@@ -8,6 +8,22 @@ const READY_MARKER = '[event] ready event_key='
 const MAX_STDERR_CHARS = 8192
 const MAX_STDOUT_BUFFER_CHARS = 4 * 1024 * 1024
 
+/** The human-readable message from lark-cli's JSON error envelope on stderr. */
+function stderrSummary(stderr) {
+  const text = String(stderr ?? '').trim()
+  if (text === '') return ''
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1))
+      const message = parsed?.error?.message
+      if (typeof message === 'string' && message !== '') return message.slice(0, 300)
+    } catch { /* fall through to the raw tail */ }
+  }
+  return text.split('\n').filter(line => line.trim() !== '').at(-1)?.trim().slice(0, 300) ?? ''
+}
+
 export function parseEventLine(line) {
   const text = String(line ?? '').trim()
   if (!text.startsWith('{')) return null
@@ -135,6 +151,16 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
       if (myGeneration !== consumer.generation) return
       consumer.handle = undefined
       consumer.ready = false
+      // The card callback consumer is optional: without a console subscription
+      // lark-cli exits 2 immediately and retrying cannot fix it. Keep the text
+      // channel ready and report why interactive cards are unavailable.
+      if (consumer.kind === 'card' && failure === undefined && outcome?.exitCode === 2) {
+        const reason = stderrSummary(stderr)
+        log('warn', `event channel (${consumer.key}) unavailable (exit 2)`
+          + `${reason === '' ? '' : `: ${reason}`}`
+          + '; interactive card buttons disabled (subscribe card.action.trigger in Feishu console or set interactiveCards:false)')
+        return
+      }
       const now = Date.now()
       if (now - consumer.windowStart > 60000) { consumer.failures = 0; consumer.windowStart = now }
       consumer.failures += 1
@@ -198,11 +224,16 @@ export function createFeishuBridge({ subprocess, config, logger, onEvent, whenRe
     return result
   }
 
-  const allReady = () => consumers.length > 0 && consumers.every(consumer => consumer.ready)
+  // The text channel is the relay's essential channel; the card callback consumer
+  // is optional and may stay unavailable when the app has not subscribed it.
+  const textReady = () => consumers.some(consumer => consumer.kind === 'message' && consumer.ready)
+  const cardsUsable = () => consumers.some(consumer => consumer.kind === 'card' && consumer.ready)
 
   return {
-    get ready() { return allReady() },
-    isReady() { return allReady() },
+    get ready() { return textReady() },
+    isReady() { return textReady() },
+    /** Whether an interactive-card callback consumer is live right now. */
+    cardsUsable() { return cardsUsable() },
     start() {
       for (const consumer of consumers) {
         if (consumer.handle !== undefined || consumer.timer !== undefined) continue

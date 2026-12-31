@@ -75,3 +75,19 @@ test('包装层转发 sendCard 并对可读文本补发附件', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('包装层转发 cardsUsable', () => {
+  const inner = {
+    ready: true,
+    isReady: () => true,
+    cardsUsable: () => false,
+    start() {},
+    stop() {},
+    send: async () => ({}),
+    reply: async () => ({}),
+    sendFile: async () => ({}),
+    sendMarkdown: async () => ({}),
+  }
+  const wrapped = withContent(inner, { cwd: '.', attach: false })
+  assert.equal(wrapped.cardsUsable(), false)
+})

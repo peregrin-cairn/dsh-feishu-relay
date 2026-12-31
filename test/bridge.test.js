@@ -178,7 +178,7 @@ test('interactiveCards 开启时同时启动文本与卡片两个事件消费者
   bridge.stop()
 })
 
-test('两个消费者都 ready 后 bridge 才 ready', () => {
+test('文本事件通道就绪即视为通道就绪，交互卡片单独看 cardsUsable', () => {
   const children = []
   const subprocess = {
     spawn: () => {
@@ -193,9 +193,53 @@ test('两个消费者都 ready 后 bridge 才 ready', () => {
   })
   bridge.start()
   for (const handler of children[0].stderrHandlers) handler('[event] ready event_key=im.message.receive_v1\n')
-  assert.equal(bridge.isReady(), false)
+  assert.equal(bridge.isReady(), true)
+  assert.equal(bridge.cardsUsable(), false)
   for (const handler of children[1].stderrHandlers) handler('[event] ready event_key=card.action.trigger\n')
   assert.equal(bridge.isReady(), true)
+  assert.equal(bridge.cardsUsable(), true)
+  bridge.stop()
+})
+
+test('卡片回调未在飞书后台订阅时：文本通道保持就绪、记录原因且不再重试', async () => {
+  const children = []
+  const logs = []
+  const subprocess = {
+    spawn: ({ argv }) => {
+      const child = { argv, stderrHandlers: [], stdout: { on: () => {} }, terminate: () => {} }
+      child.stderr = { on: (_e, fn) => child.stderrHandlers.push(fn) }
+      child.done = new Promise((resolve) => { child.resolve = resolve })
+      children.push(child)
+      return child
+    },
+  }
+  const bridge = createFeishuBridge({
+    subprocess,
+    config: { larkCli: 'lark-cli', ownerOpenId: 'ou_example', interactiveCards: true },
+    logger: { info: (text) => logs.push(text), warn: (text) => logs.push(text) },
+  })
+  bridge.start()
+  const messageChild = children.find(child => child.argv.includes('im.message.receive_v1'))
+  const cardChild = children.find(child => child.argv.includes('card.action.trigger'))
+  for (const handler of messageChild.stderrHandlers) handler('[event] ready event_key=im.message.receive_v1\n')
+  for (const handler of cardChild.stderrHandlers) {
+    handler(JSON.stringify({
+      ok: false,
+      error: {
+        type: 'validation',
+        subtype: 'failed_precondition',
+        message: 'EventKey card.action.trigger requires callbacks not subscribed in console: card.action.trigger',
+      },
+    }))
+  }
+  cardChild.resolve({ exitCode: 2 })
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  assert.equal(bridge.isReady(), true)
+  assert.equal(bridge.cardsUsable(), false)
+  assert.equal(children.length, 2, 'a validation failure must not be retried')
+  assert.ok(logs.some(line => line.includes('not subscribed')), logs.join('\n'))
+  bridge.restart()
+  assert.equal(children.length, 4, 'restart retries both consumers')
   bridge.stop()
 })
 

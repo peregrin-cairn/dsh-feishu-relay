@@ -123,7 +123,9 @@ export function createApprovalResponder({
       preview: `${req.toolName} ${args === undefined ? reasonEvidence : args}`,
     })
     const fallbackText = renderApproval(req, args, label, argsChars)
-    const useCard = config?.interactiveCards !== false && typeof bridge.sendCard === 'function'
+    const useCard = config?.interactiveCards !== false
+      && typeof bridge.sendCard === 'function'
+      && (typeof bridge.cardsUsable !== 'function' || bridge.cardsUsable() !== false)
     const actionBase = { action: 'approval', requestId }
     const command = args === undefined || args === ''
       ? `${req.toolName}（读不到参数，以下原因即为可用证据）`

@@ -29,7 +29,7 @@ https://raw.githubusercontent.com/peregrin-cairn/dsh-feishu-relay/main/index.jso
 | DSH `0.2.3-alpha.3` 起的 `0.2.x`、`0.3.x` **和** `0.4.x` | 声明在 `package.json` 的 `engines.dsh`（`>=0.2.3-alpha.3 <0.5.0-0`）。三条线上的版本都兼容，`0.5` 起需要重新核对接口 |
 | 官方飞书连接器插件 `@deepseek-ai/dsh-feishu` | 装上它，它负责安装 `lark-cli`；本插件复用那一份（`src/lark-cli.js`） |
 | 你自己的飞书企业自建应用 | 到 [飞书开放平台](https://open.feishu.cn/) 创建，开通机器人能力，拿到 App ID / Secret |
-| 回调配置（交互卡片按钮需要） | 在应用后台「事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（复用长连接，需要 `im:message:readonly` 权限）。未开启时按钮不响应，但引用回复仍可用；也可设 `interactiveCards: false` 完全回退纯文本卡 |
+| 回调配置（交互卡片按钮需要） | 在应用后台「事件与回调 → 回调配置」启用并订阅 `card.action.trigger`（复用长连接，需要 `im:message:readonly` 权限）。未订阅时插件自动回退纯文本卡片（日志写明原因，通道状态不受影响），引用回复仍可用；也可设 `interactiveCards: false` 完全关闭交互卡片 |
 | 在 `@deepseek-ai/dsh-feishu` 里**关联应用并登录** | 本插件读 `lark-cli auth status` 取当前登录用户作为被授权的人，并按该用户的 open id 投递消息 |
 
 ### 装完要做的一步
@@ -98,6 +98,8 @@ github:peregrin-cairn/dsh-feishu-relay#<40 位 commit>
 **提问 / 审批**（≤8 行，选项与回复提示始终可见；审批参数一次给全，完整版在网页会话里看）。提问的完整背景与全部选项写进在线文档，卡片只留 1～2 句并给出直达链接：
 
 > `interactiveCards`（默认 `true`）开启时，审批和 1～6 个选项的提问改发飞书交互卡片：审批点「批准本次」「拒绝」，单选题点选项按钮，多选题勾选一项或多项后点「提交选择」。无选项、超过 6 个选项或自由输入仍发纯文本卡；引用回复 `1`/`2` 或选项序号作为兜底始终可用。
+>
+> 如果飞书开发者后台尚未订阅 `card.action.trigger` 回调，插件会自动降级为纯文本卡片并在日志里说明原因；通道状态只由文本事件通道决定，不会因此显示断开。
 
 ```
 【提问 · 需你回复】start-mate@0.4 · 917e369a

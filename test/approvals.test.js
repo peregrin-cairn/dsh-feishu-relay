@@ -229,3 +229,22 @@ test('审批卡按钮回答后更新卡片，更新失败回退文本回执', as
   assert.equal(updated.length, 1)
   assert.equal(replies.length, 1)
 })
+
+test('卡片回调不可用时审批降级为纯文本卡', async () => {
+  const sent = []
+  const bridge = {
+    cardsUsable: () => false,
+    sendCard: async (card) => { sent.push(['card', card]); return { data: { message_id: 'om_card' } } },
+    send: async (text) => { sent.push(['text', text]); return { data: { message_id: 'om_text' } } },
+    reply: async () => ({}),
+  }
+  const responder = createApprovalResponder({
+    shouldHandle: () => true, bridge, state: store(), config: { interactiveCards: true },
+    lookupArgs: async () => '{"command":"ls"}',
+    waitForApproval: async () => 'approve',
+  })
+  assert.equal(await responder({ agent, toolName: 'pwsh', callId: 'c1', reason: '查看' }, async () => 'x'), 'allowed-once')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][0], 'text')
+  assert.equal(typeof sent[0][1], 'string')
+})
